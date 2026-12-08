@@ -28,7 +28,7 @@ const GESTURE_TEXT = {
   fist: "✊ 握拳 → 圣诞树",
   palm: "🖐 张手 → 银河",
   pinch: "🤏 捏合 → 烟花",
-  none: "🤚 未检测到手势",
+  none: "🤚 未检测到手",
 };
 
 function setStatus(text, ok = true) {
@@ -42,27 +42,33 @@ initHands().catch(() => setStatus("手势模型加载失败(网络不可达?)", 
 async function enableCamera() {
   const btn = $("btn-camera");
   btn.disabled = true;
+  // 第一步:摄像头(失败与模型加载分开报告,避免误导)
+  let cam;
   try {
     setStatus("请求摄像头权限…");
-    const cam = await startCamera();
-    stream = cam.stream;
-    video.srcObject = stream;
-    await video.play().catch(() => {});
+    cam = await startCamera();
+  } catch (e) {
+    setStatus(`摄像头不可用: ${e.name ?? "Error"} ${e.message ?? e} → 演示模式`, false);
+    autoDemo = true;
+    btn.disabled = false;
+    return;
+  }
+  stream = cam.stream;
+  video.srcObject = stream;
+  await video.play().catch(() => {});
+  // 第二步:手势模型
+  try {
     if (!handsReady()) {
-      setStatus("加载手势模型…");
+      setStatus(`摄像头 OK (${cam.width}×${cam.height}) · 加载手势模型中…`);
       await initHands();
     }
     autoDemo = false;
     setStatus(`摄像头已开启 ${cam.width}×${cam.height} · 把手举到舱内摄像头视野内`);
   } catch (e) {
-    setStatus(
-      `摄像头不可用: ${e.name ?? "Error"} ${e.message ?? e} → 已进入演示模式`,
-      false
-    );
+    setStatus(`摄像头 OK,但手势模型加载失败: ${e.message ?? e} → 演示模式`, false);
     autoDemo = true;
-  } finally {
-    btn.disabled = false;
   }
+  btn.disabled = false;
 }
 
 function triggerGesture(g) {
@@ -92,7 +98,11 @@ function frame(now) {
         lastTrigger = now;
         triggerGesture(raw);
       }
-      gestureEl.textContent = GESTURE_TEXT[raw];
+      // 诊断信息:区分「没看到手」和「看到手但没匹配上手势」
+      gestureEl.textContent =
+        marks.length > 0 && raw === "none"
+          ? "👋 检测到手,但没匹配上手势(试试更夸张的握拳/张手)"
+          : GESTURE_TEXT[raw];
     }
   }
 

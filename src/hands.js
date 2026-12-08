@@ -68,16 +68,16 @@ export function classifyGesture(lm) {
   if (!lm || lm.length < 21) return "none";
 
   // 捏合:拇指尖(4)与食指尖(8)距离很近
-  if (dist(lm[4], lm[8]) < 0.06) return "pinch";
+  if (dist(lm[4], lm[8]) < 0.07) return "pinch";
 
   // 握拳:四个指尖都弯到指节以下 + 食指尖到手腕距离小
-  const fistFold = FINGER_TIP.every((tip, i) => lm[tip].y > lm[FINGER_PIP[i]].y + 0.02);
-  const fistCompact = dist(lm[0], lm[8]) < 0.26;
+  const fistFold = FINGER_TIP.every((tip, i) => lm[tip].y > lm[FINGER_PIP[i]].y + 0.015);
+  const fistCompact = dist(lm[0], lm[8]) < 0.28;
   if (fistFold && fistCompact) return "fist";
 
   // 张手:四个指尖都高于指节 + 食指到小指展开
-  const palmOpen = FINGER_TIP.every((tip, i) => lm[tip].y < lm[FINGER_PIP[i]].y - 0.02);
-  const palmSpread = dist(lm[8], lm[20]) > 0.25;
+  const palmOpen = FINGER_TIP.every((tip, i) => lm[tip].y < lm[FINGER_PIP[i]].y - 0.015);
+  const palmSpread = dist(lm[8], lm[20]) > 0.22;
   if (palmOpen && palmSpread) return "palm";
 
   return "none";
