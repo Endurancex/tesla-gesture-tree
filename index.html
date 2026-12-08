@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>🎄 手势圣诞树 · Tesla</title>
+<link rel="icon" href="data:," />
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 18%, #101b33 0%, #070b16 55%, #03050a 100%);
+    font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+    user-select: none; -webkit-user-select: none;
+  }
+  #scene { position: fixed; inset: 0; display: block; touch-action: none; }
+  #ui { position: fixed; inset: 0; pointer-events: none; color: #eaf2ff; }
+
+  #topbar {
+    position: absolute; top: 16px; left: 16px; right: 16px;
+    display: flex; align-items: center; gap: 12px;
+  }
+  #topbar h1 { font-size: 20px; margin: 0; font-weight: 600; letter-spacing: 1px; }
+  #status {
+    font-size: 12px; color: #9fd0ff;
+    background: rgba(20,35,60,.55); border: 1px solid rgba(120,170,255,.25);
+    border-radius: 999px; padding: 6px 12px; backdrop-filter: blur(6px);
+    max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #status[data-ok="0"] { color: #ffb3a7; border-color: rgba(255,120,100,.4); }
+  #fps { margin-left: auto; font-size: 12px; color: #7f9ec4; }
+
+  #gesture {
+    position: absolute; left: 16px; bottom: 96px;
+    font-size: 14px; background: rgba(20,35,60,.55);
+    border: 1px solid rgba(120,170,255,.25); border-radius: 12px;
+    padding: 8px 14px; backdrop-filter: blur(6px);
+  }
+
+  #controls {
+    position: absolute; left: 16px; right: 16px; bottom: 16px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    pointer-events: auto;
+  }
+  #controls button {
+    border: 1px solid rgba(120,170,255,.35);
+    background: rgba(20,35,60,.6); color: #eaf2ff;
+    border-radius: 999px; padding: 10px 16px; font-size: 14px;
+    cursor: pointer; backdrop-filter: blur(6px);
+  }
+  #controls button:active { background: rgba(50,80,140,.75); }
+  #controls button:disabled { opacity: .45; cursor: default; }
+  #hint { font-size: 12px; color: #7f9ec4; margin-left: auto; }
+  #testlink { color: #9fd0ff; font-size: 12px; text-decoration: none; pointer-events: auto; }
+
+  #preview {
+    position: absolute; right: 16px; bottom: 96px;
+    width: 200px; border-radius: 14px;
+    border: 1px solid rgba(120,170,255,.3);
+    transform: scaleX(-1); opacity: .85;
+  }
+  #preview.hidden { display: none; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="ui">
+  <div id="topbar">
+    <h1>🎄 手势圣诞树</h1>
+    <span id="status" data-ok="1">摄像头未启动 → 自动演示中</span>
+    <span id="fps"></span>
+  </div>
+
+  <div id="gesture">🤚 未检测到手势 · 点「启动摄像头」</div>
+
+  <video id="preview" class="hidden" muted playsinline autoplay></video>
+
+  <div id="controls">
+    <button id="btn-camera">📷 启动摄像头</button>
+    <button id="btn-demo">🎬 演示模式</button>
+    <button id="btn-tree">🎄 圣诞树</button>
+    <button id="btn-galaxy">🌌 银河</button>
+    <button id="btn-burst">🎆 烟花</button>
+    <button id="btn-preview">👁 预览</button>
+    <a id="testlink" href="./test.html">🔍 能力检测</a>
+    <span id="hint">驻车可用 · 手势朝向舱内摄像头</span>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

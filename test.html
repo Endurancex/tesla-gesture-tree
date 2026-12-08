@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>🔍 Tesla 车机能力检测</title>
+<link rel="icon" href="data:," />
+<style>
+  html, body {
+    margin: 0; min-height: 100%;
+    background: radial-gradient(120% 90% at 50% 0%, #101b33 0%, #070b16 60%, #03050a 100%);
+    font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #eaf2ff;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 24px 16px 60px; }
+  h1 { font-size: 24px; margin: 8px 0 4px; }
+  .sub { color: #7f9ec4; font-size: 13px; margin: 0 0 20px; }
+  .summary {
+    border-radius: 14px; padding: 14px 16px; margin-bottom: 16px;
+    background: rgba(20,35,60,.55); border: 1px solid rgba(120,170,255,.25);
+    font-size: 15px;
+  }
+  .summary.ok { border-color: rgba(120,255,170,.4); color: #7dffb0; }
+  .summary.bad { border-color: rgba(255,120,100,.4); color: #ffb3a7; }
+  .card {
+    background: rgba(20,35,60,.45); border: 1px solid rgba(120,170,255,.2);
+    border-radius: 14px; padding: 16px; margin-bottom: 16px;
+  }
+  .card h2 { font-size: 16px; margin: 0 0 12px; }
+  .row { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; padding: 6px 0; border-bottom: 1px solid rgba(120,170,255,.1); }
+  .row:last-child { border-bottom: none; }
+  .row span { color: #9fb4d8; flex-shrink: 0; }
+  .row b { text-align: right; font-weight: 500; word-break: break-all; }
+  button {
+    margin-top: 10px; border: 1px solid rgba(120,170,255,.35);
+    background: rgba(20,35,60,.6); color: #eaf2ff;
+    border-radius: 999px; padding: 10px 18px; font-size: 14px; cursor: pointer;
+  }
+  button:disabled { opacity: .45; }
+  .hint { color: #7f9ec4; font-size: 12px; margin: 10px 0 0; line-height: 1.6; }
+  #cam-preview { margin-top: 12px; width: 240px; border-radius: 12px; border: 1px solid rgba(120,170,255,.3); transform: scaleX(-1); }
+  .btn-link {
+    display: inline-block; margin-top: 8px; padding: 12px 22px;
+    background: rgba(60,110,190,.35); border: 1px solid rgba(120,170,255,.4);
+    border-radius: 999px; color: #eaf2ff; text-decoration: none; font-size: 15px;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔍 Tesla 车机能力检测</h1>
+  <p class="sub">上车先打开这个页面,看看你的车能不能玩「手势圣诞树」</p>
+
+  <div id="summary" class="summary">⏳ 请先点击下方「测试摄像头」</div>
+
+  <section class="card">
+    <h2>📷 舱内摄像头</h2>
+    <div class="row"><span>检测结果</span><b id="cam-result">待测</b></div>
+    <div class="row"><span>分辨率</span><b id="cam-res">—</b></div>
+    <div class="row"><span>设备列表</span><b id="cam-devices">—</b></div>
+    <button id="btn-test-cam">测试摄像头</button>
+    <video id="cam-preview" class="hidden" muted playsinline autoplay></video>
+    <p class="hint">
+      需要:AMD Ryzen 车机(2022 年后 Model 3/Y、新款 S/X)+ 2026.26 及以上固件 + 驻车状态。
+      国行固件是否推送了此能力,测了才知道。测试通过后摄像头会保持占用,挂 D 挡自动断流。
+    </p>
+  </section>
+
+  <section class="card">
+    <h2>⚙️ 基础环境</h2>
+    <div id="env-rows"></div>
+  </section>
+
+  <a class="btn-link" href="./index.html">🎄 去体验手势圣诞树 →</a>
+</div>
+
+<script>
+(function () {
+  // ---- 静态环境检测 ----
+  let glInfo = "不支持";
+  try {
+    const c = document.createElement("canvas");
+    const gl = c.getContext("webgl2") || c.getContext("webgl");
+    if (gl) {
+      const ext = gl.getExtension("WEBGL_debug_renderer_info");
+      const ver = gl instanceof WebGL2RenderingContext ? "WebGL2" : "WebGL1";
+      glInfo = ext
+        ? ver + " · " + gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
+        : ver;
+    }
+  } catch { /* ignore */ }
+
+  let wasmOk = "不支持";
+  try {
+    wasmOk = WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))
+      ? "支持"
+      : "不支持";
+  } catch { /* ignore */ }
+
+  let storageOk = "不可用";
+  try {
+    localStorage.setItem("__t", "1");
+    localStorage.removeItem("__t");
+    storageOk = "可用";
+  } catch { /* ignore */ }
+
+  let fsOk = "不支持";
+  if (document.documentElement.requestFullscreen) {
+    fsOk = document.fullscreenEnabled === false ? "存在但被禁用" : "支持";
+  }
+
+  const ua = navigator.userAgent;
+  const chromMatch = ua.match(/Chrome\/(\d+)/);
+
+  const rows = [
+    ["安全上下文 (HTTPS)", window.isSecureContext ? "✅ 是" : "❌ 否(摄像头 API 将不可用)"],
+    ["浏览器引擎", chromMatch ? `Chromium ${chromMatch[1]}` : "未知"],
+    ["WebGL 渲染", glInfo],
+    ["WebAssembly", wasmOk],
+    ["触摸点数", String(navigator.maxTouchPoints || 0)],
+    ["localStorage", storageOk],
+    ["全屏 API", fsOk],
+    ["屏幕 / 视口 / DPR", `${screen.width}×${screen.height} / ${innerWidth}×${innerHeight} / ${devicePixelRatio}`],
+    ["User-Agent", ua],
+  ];
+
+  const envEl = document.getElementById("env-rows");
+  for (const [label, value] of rows) {
+    const div = document.createElement("div");
+    div.className = "row";
+    const sp = document.createElement("span");
+    sp.textContent = label;
+    const b = document.createElement("b");
+    b.textContent = value;
+    div.append(sp, b);
+    envEl.appendChild(div);
+  }
+
+  // ---- 摄像头检测 ----
+  const btn = document.getElementById("btn-test-cam");
+  const resultEl = document.getElementById("cam-result");
+  const resEl = document.getElementById("cam-res");
+  const devEl = document.getElementById("cam-devices");
+  const summaryEl = document.getElementById("summary");
+  const preview = document.getElementById("cam-preview");
+
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("浏览器不支持 getUserMedia(可能非 2026.26+ 固件或非 AMD 车机)");
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      const track = stream.getVideoTracks()[0];
+      const s = track.getSettings();
+      resultEl.textContent = "✅ 可用";
+      resultEl.style.color = "#7dffb0";
+      resEl.textContent = `${s.width}×${s.height} (${s.frameRate || "?"} fps)`;
+      preview.srcObject = stream;
+      preview.classList.remove("hidden");
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const cams = devs.filter((d) => d.kind === "videoinput");
+        devEl.textContent = cams.length
+          ? cams.map((d) => d.label || "(未命名)").join("、")
+          : "(无法枚举)";
+      } catch { /* ignore */ }
+      summaryEl.innerHTML = "🎉 <b>摄像头可用!</b>你的车可以玩手势圣诞树,打开下方链接";
+      summaryEl.className = "summary ok";
+    } catch (e) {
+      resultEl.textContent = `❌ 失败: ${e.name || "Error"} — ${e.message || e}`;
+      resultEl.style.color = "#ffb3a7";
+      summaryEl.innerHTML = "😢 摄像头不可用 → 圣诞树仍可用「演示模式 + 点按交互」";
+      summaryEl.className = "summary bad";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>
