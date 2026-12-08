@@ -59,6 +59,18 @@
     transform: scaleX(-1); opacity: .85;
   }
   #preview.hidden { display: none; }
+
+  /* 小屏(车机浏览器窗口较小时)压缩 UI */
+  @media (max-width: 900px) {
+    #topbar h1 { font-size: 16px; }
+    #status { font-size: 11px; padding: 5px 10px; max-width: 45vw; }
+    #controls { gap: 8px; bottom: 10px; }
+    #controls button { padding: 8px 12px; font-size: 13px; }
+    #gesture { font-size: 13px; bottom: 72px; }
+    #preview { width: 140px; bottom: 72px; }
+    #hint { display: none; }
+    #fps { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -82,6 +94,7 @@
     <button id="btn-galaxy">🌌 银河</button>
     <button id="btn-burst">🎆 烟花</button>
     <button id="btn-preview">👁 预览</button>
+    <button id="btn-fs">⛶ 全屏</button>
     <a id="testlink" href="./test.html">🔍 能力检测</a>
     <span id="hint">驻车可用 · 手势朝向舱内摄像头</span>
   </div>

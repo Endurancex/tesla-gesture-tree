@@ -6,9 +6,10 @@ import {
 
 const WASM_BASE =
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-// 模型源按顺序尝试:本地 → Google 官方 CDN
+// 模型源按顺序尝试:本地 → HF 国内镜像 → Google 官方 CDN
 const MODEL_SOURCES = [
   "models/hand_landmarker.task",
+  "https://hf-mirror.com/litert-community/MediaPipe-HandLandmarker-Full/resolve/main/hand_landmarker.task",
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
 ];
 

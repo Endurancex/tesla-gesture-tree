@@ -135,11 +135,25 @@ $("btn-galaxy").addEventListener("click", () => {
 });
 $("btn-burst").addEventListener("click", () => scene.burst());
 $("btn-preview").addEventListener("click", () => video.classList.toggle("hidden"));
+$("btn-fs").addEventListener("click", () => {
+  document.documentElement.requestFullscreen?.().catch(() => {});
+});
+
+// 禁止页面拖动/缩放(车机浏览器可能把页面拖走,导致只能看到一部分画面)
+document.addEventListener(
+  "touchmove",
+  (e) => e.preventDefault(),
+  { passive: false }
+);
+document.addEventListener("gesturestart", (e) => e.preventDefault());
 
 function onResize() {
-  scene.resize(window.innerWidth, window.innerHeight);
+  // 优先用 visualViewport(车机浏览器缩放/工具栏会改变实际可视区域)
+  const vv = window.visualViewport;
+  scene.resize(vv ? vv.width : window.innerWidth, vv ? vv.height : window.innerHeight);
 }
 window.addEventListener("resize", onResize);
+window.visualViewport?.addEventListener("resize", onResize);
 onResize();
 
 requestAnimationFrame(frame);

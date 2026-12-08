@@ -277,11 +277,19 @@ export function createTreeScene(canvas) {
     renderer.render(scene, camera);
   }
 
+  // 自适应取景:根据屏幕宽高比调整视场角,保证整棵树(含树顶星)始终完整可见
+  const FIT_H = 2.45; // 树高一半 + 树顶星 + 余量
+  const FIT_R = 1.75; // 树半径 + 余量
+  const CAM_DIST = 7.4;
   function resize(w, h) {
     const pr = Math.min(window.devicePixelRatio || 1, 1.5);
     renderer.setPixelRatio(pr);
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
+    const a = Math.max(0.2, w / h);
+    const fovV = (2 * Math.atan(FIT_H / CAM_DIST) * 180) / Math.PI; // 高度方向所需
+    const fovH = (2 * Math.atan(FIT_R / (CAM_DIST * a)) * 180) / Math.PI; // 宽度方向所需
+    camera.fov = Math.max(26, Math.min(60, Math.max(fovV, fovH)));
+    camera.aspect = a;
     camera.updateProjectionMatrix();
     mat.uniforms.uPixelRatio.value = pr;
     snowMat.uniforms.uPixelRatio.value = pr;
