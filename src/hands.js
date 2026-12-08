@@ -6,23 +6,25 @@ import {
 
 const WASM_BASE =
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-// 模型:优先用仓库内的 models/hand_landmarker.task(国内访问 Google CDN 可能慢/失败),
-// 没有本地模型时回退到官方 CDN。
-const CDN_MODEL =
-  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
-const LOCAL_MODEL = "models/hand_landmarker.task";
+// 模型源按顺序尝试:本地 → Google 官方 CDN
+const MODEL_SOURCES = [
+  "models/hand_landmarker.task",
+  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+];
 
 let landmarker = null;
 let initPromise = null;
 
 async function pickModelUrl() {
-  try {
-    const r = await fetch(LOCAL_MODEL, { method: "HEAD" });
-    if (r.ok) return LOCAL_MODEL;
-  } catch {
-    /* 没有本地模型,用 CDN */
+  for (const url of MODEL_SOURCES) {
+    try {
+      const r = await fetch(url, { method: "HEAD" });
+      if (r.ok) return url;
+    } catch {
+      /* 换下一个源 */
+    }
   }
-  return CDN_MODEL;
+  return MODEL_SOURCES[MODEL_SOURCES.length - 1];
 }
 
 export function initHands() {
