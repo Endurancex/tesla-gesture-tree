@@ -15,7 +15,7 @@ export function createViewControl() {
   };
 
   return {
-    update(marks, gestures) {
+    update(marks, gestures, now = performance.now()) {
       if (!marks.length) {
         palmHistory = [];
         return { kind: null };
@@ -45,11 +45,12 @@ export function createViewControl() {
       const result = { kind: null };
 
       if (gesture === "palm") {
-        palmHistory.push(point.x);
-        if (palmHistory.length > 8) palmHistory.shift();
-        if (palmHistory.length >= 5) {
-          const dx = palmHistory[palmHistory.length - 1] - palmHistory[0];
-          if (Math.abs(dx) > 0.18) {
+        palmHistory.push({ ...point, time: now });
+        palmHistory = palmHistory.filter((sample) => now - sample.time <= 700);
+        if (palmHistory.length >= 3) {
+          const dx = point.x - palmHistory[0].x;
+          const dy = point.y - palmHistory[0].y;
+          if (Math.abs(dx) > 0.14 && Math.abs(dx) > Math.abs(dy) * 1.2) {
             result.swipe = dx > 0 ? "left" : "right";
             palmHistory = [];
           }
@@ -59,7 +60,7 @@ export function createViewControl() {
         const spread = Math.max(0, Math.min(1, (span + thumbSpan - 0.28) / 0.42));
         let speed = 0;
         if (palmHistory.length >= 2) {
-          speed = Math.min(1, Math.abs(palmHistory[palmHistory.length - 1] - palmHistory[0]) * 4);
+          speed = Math.min(1, Math.abs(point.x - palmHistory[0].x) * 4);
         }
         result.mode = "explode";
         result.strength = Math.max(spread, speed);

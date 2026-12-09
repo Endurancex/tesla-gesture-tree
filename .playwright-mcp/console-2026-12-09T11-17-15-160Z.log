@@ -1,0 +1,2 @@
+[   41214ms] [ERROR] Access to script at 'http://127.0.0.1:8000/src/tree.js?test=5' from origin 'null' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. @ about:blank:1
+[   41214ms] [ERROR] Failed to load resource: net::ERR_FAILED @ http://127.0.0.1:8000/src/tree.js?test=5:1

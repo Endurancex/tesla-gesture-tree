@@ -1,0 +1,6 @@
+[     836ms] [LOG] I1209 11:18:02.733000 1880752 gl_context.cc:374] GL version: 3.0 (OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))), renderer: WebKit WebGL @ http://127.0.0.1:8000/vendor/mediapipe/wasm/vision_wasm_internal.js:9
+[     837ms] [WARNING] W1209 11:18:02.734000 1880752 gl_context.cc:1060] OpenGL error checking is disabled @ http://127.0.0.1:8000/vendor/mediapipe/wasm/vision_wasm_internal.js:9
+[     838ms] [LOG] Graph successfully started running. @ http://127.0.0.1:8000/vendor/mediapipe/wasm/vision_wasm_internal.js:9
+[  185017ms] [LOG] I1209 11:21:06.914000 1880752 gl_context.cc:374] GL version: 3.0 (OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))), renderer: WebKit WebGL @ http://127.0.0.1:8000/vendor/mediapipe/wasm/vision_wasm_internal.js:9
+[  185018ms] [WARNING] W1209 11:21:06.915000 1880752 gl_context.cc:1060] OpenGL error checking is disabled @ http://127.0.0.1:8000/vendor/mediapipe/wasm/vision_wasm_internal.js:9
+[  185018ms] [LOG] Graph successfully started running. @ http://127.0.0.1:8000/vendor/mediapipe/wasm/vision_wasm_internal.js:9

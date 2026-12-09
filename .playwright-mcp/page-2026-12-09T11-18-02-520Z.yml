@@ -1,0 +1,18 @@
+- generic [active] [ref=e1]:
+  - generic:
+    - generic:
+      - heading "🎄 手势圣诞树" [level=1]
+      - generic: 摄像头未启动 → 自动演示中
+    - generic: 🤚 未检测到手势 · 点「启动摄像头」
+    - generic [ref=e3]:
+      - button "📷 启动摄像头" [ref=e4] [cursor=pointer]
+      - button "🎬 演示模式" [ref=e5] [cursor=pointer]
+      - button "🎄 圣诞树" [ref=e6] [cursor=pointer]
+      - button "🌌 银河" [ref=e7] [cursor=pointer]
+      - button "⟲ 复位视角" [ref=e8] [cursor=pointer]
+      - button "🔊 声音" [ref=e9] [cursor=pointer]
+      - button "👁 预览" [ref=e10] [cursor=pointer]
+      - button "⛶ 全屏" [ref=e11] [cursor=pointer]
+      - link "🔍 能力检测" [ref=e12] [cursor=pointer]:
+        - /url: ./test.html
+      - generic [ref=e13]: 驻车可用 · 握拳还原 / 张手爆炸 / 左右挥动切换

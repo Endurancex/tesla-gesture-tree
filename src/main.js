@@ -117,7 +117,7 @@ function frame(now) {
       // 只锁定第一只进入画面的手;后续第二只手被忽略
       const aspect = video.videoWidth / video.videoHeight || 4 / 3;
       const gestures = marks.map((hand) => classifyGesture(hand, aspect));
-      const action = viewControl.update(marks, gestures);
+      const action = viewControl.update(marks, gestures, now);
 
       if (action.rotate) scene.rotateBy(action.rotate.yaw, action.rotate.pitch);
       if (action.mode === "explode") {
@@ -128,8 +128,8 @@ function frame(now) {
       } else {
         scene.setExplosion(0);
       }
-      if (action.swipe === "left") scene.setMode("galaxy");
-      if (action.swipe === "right") scene.setMode("tree");
+      if (action.swipe === "left") scene.setMode("tree");
+      if (action.swipe === "right") scene.setMode("galaxy");
 
       const parts = [];
       if (action.kind && GESTURE_TEXT[action.kind]) parts.push(GESTURE_TEXT[action.kind]);
