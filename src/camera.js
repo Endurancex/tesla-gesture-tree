@@ -1,7 +1,7 @@
 // 摄像头访问封装
 // 车机浏览器(2026.26+ 固件、AMD Ryzen 车机、驻车状态)会将舱内摄像头作为标准 webcam 暴露,
 // 用法与桌面 Chrome 的 getUserMedia 完全一致。
-export async function startCamera({ width = 1280, height = 720 } = {}) {
+export async function startCamera({ width = 640, height = 480 } = {}) {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error("浏览器不支持 getUserMedia");
   }

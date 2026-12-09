@@ -1,5 +1,7 @@
 // 主逻辑:摄像头 → 手势识别 → 场景控制
 import { createTreeScene } from "./tree.js";
+import { createAudio } from "./audio.js";
+import { createViewControl } from "./control.js";
 import { startCamera } from "./camera.js";
 import { initHands, handsReady, detectHands, classifyGesture } from "./hands.js";
 
@@ -10,29 +12,32 @@ const statusEl = $("status");
 const gestureEl = $("gesture");
 const fpsEl = $("fps");
 
-const scene = createTreeScene(canvas);
+const audio = createAudio();
+const scene = createTreeScene(canvas, { onMode: audio.setMode });
+// 浏览器要求用户操作后才能出声,之后手势触发的音效正常播放
+document.addEventListener("pointerdown", audio.unlock);
+document.addEventListener("keydown", audio.unlock);
 
 let stream = null;
 let autoDemo = true; // 无摄像头时的自动演示
+let detectionFailed = false;
 let lastVideoTime = -1;
-let lastDetect = 0;
-let stableGesture = "none";
-let stableFrames = 0;
-let lastTrigger = 0;
+const viewControl = createViewControl();
 let demoTimer = 0;
 let fpsAcc = 0;
 let fpsT = 0;
 let lastT = performance.now();
 
 const GESTURE_TEXT = {
-  fist: "✊ 握拳 → 圣诞树",
-  palm: "🖐 张手 → 银河",
-  pinch: "🤏 捏合 → 烟花",
+  fist: "✊ 握拳 → 还原",
+  palm: "🖐 张手 → 爆炸放大",
+  rotate: "🤏 捏住移动 → 3D 旋转",
   none: "🤚 未检测到手",
 };
 
 function setStatus(text, ok = true) {
   statusEl.textContent = text;
+  statusEl.title = text;
   statusEl.dataset.ok = ok ? "1" : "0";
 }
 
@@ -60,9 +65,13 @@ async function enableCamera() {
   try {
     if (!handsReady()) {
       setStatus(`摄像头 OK (${cam.width}×${cam.height}) · 加载手势模型中…`);
-      await initHands();
+      await Promise.race([
+        initHands(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("模型加载超时 12 秒")), 12000)),
+      ]);
     }
     autoDemo = false;
+    detectionFailed = false;
     setStatus(`摄像头已开启 ${cam.width}×${cam.height} · 把手举到舱内摄像头视野内`);
   } catch (e) {
     setStatus(`摄像头 OK,但手势模型加载失败: ${e.message ?? e} → 演示模式`, false);
@@ -71,49 +80,62 @@ async function enableCamera() {
   btn.disabled = false;
 }
 
-function triggerGesture(g) {
-  if (g === "fist") scene.setMode("tree");
-  else if (g === "palm") scene.setMode("galaxy");
-  else if (g === "pinch") scene.burst();
-}
-
 function frame(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000);
   lastT = now;
 
-  // ---- 手势识别(节流到 ~30fps,手势需连续 3 帧稳定 + 900ms 冷却防抖) ----
-  if (stream && now - lastDetect > 33) {
-    lastDetect = now;
+  // ---- 手势识别:每个新视频帧都推理,连续 2 帧一致即触发;捏合需松开后才能再次触发 ----
+  if (stream && handsReady() && !detectionFailed && video.readyState >= 2) {
     if (video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
-      const marks = detectHands(video);
-      const raw = marks.length > 0 ? classifyGesture(marks[0]) : "none";
-      if (raw === stableGesture) {
-        stableFrames++;
+      let marks;
+      try {
+        marks = detectHands(video);
+      } catch (e) {
+        detectionFailed = true;
+        autoDemo = true;
+        gestureEl.textContent = "手势识别出错";
+        setStatus(`手势识别失败: ${e.message ?? e}`, false);
+        console.error("手势识别失败", e);
+        requestAnimationFrame(frame);
+        return;
+      }
+      // 只锁定第一只进入画面的手;后续第二只手被忽略
+      const aspect = video.videoWidth / video.videoHeight || 4 / 3;
+      const gestures = marks.map((hand) => classifyGesture(hand, aspect));
+      const action = viewControl.update(marks, gestures);
+
+      if (action.rotate) scene.rotateBy(action.rotate.yaw, action.rotate.pitch);
+      if (action.mode === "explode") {
+        scene.setExplosion(action.strength ?? 1);
+      } else if (action.mode === "restore") {
+        scene.setExplosion(0);
+        scene.resetView();
       } else {
-        stableGesture = raw;
-        stableFrames = 1;
+        scene.setExplosion(0);
       }
-      if (stableFrames >= 3 && now - lastTrigger > 900) {
-        lastTrigger = now;
-        triggerGesture(raw);
-      }
+      if (action.swipe === "left") scene.setMode("galaxy");
+      if (action.swipe === "right") scene.setMode("tree");
+
+      const parts = [];
+      if (action.kind && GESTURE_TEXT[action.kind]) parts.push(GESTURE_TEXT[action.kind]);
       // 诊断信息:区分「没看到手」和「看到手但没匹配上手势」
       gestureEl.textContent =
-        marks.length > 0 && raw === "none"
-          ? "👋 检测到手,但没匹配上手势(试试更夸张的握拳/张手)"
-          : GESTURE_TEXT[raw];
+        marks.length === 0
+          ? GESTURE_TEXT.none
+          : parts.length === 0
+            ? "👋 检测到手,但没匹配上手势(试试更夸张的握拳/张手)"
+            : `${parts.join("  ＋  ")}  · ${marks.length} 只手`;
     }
   }
 
-  // ---- 无摄像头时的自动演示:定时切换形态 + 随机烟花 ----
+  // ---- 无摄像头时的自动演示:定时切换形态 ----
   if (autoDemo) {
     demoTimer += dt;
     if (demoTimer > 7) {
       demoTimer = 0;
       scene.setMode(Math.random() < 0.55 ? "tree" : "galaxy");
     }
-    if (Math.random() < dt * 0.25) scene.burst(); // 平均每 4 秒一次
   }
 
   scene.render(dt);
@@ -143,7 +165,11 @@ $("btn-galaxy").addEventListener("click", () => {
   autoDemo = false;
   scene.setMode("galaxy");
 });
-$("btn-burst").addEventListener("click", () => scene.burst());
+$("btn-reset").addEventListener("click", () => scene.resetView());
+$("btn-sound").addEventListener("click", (e) => {
+  audio.setMuted(!audio.isMuted());
+  e.currentTarget.textContent = audio.isMuted() ? "🔇 静音" : "🔊 声音";
+});
 $("btn-preview").addEventListener("click", () => video.classList.toggle("hidden"));
 $("btn-fs").addEventListener("click", () => {
   document.documentElement.requestFullscreen?.().catch(() => {});

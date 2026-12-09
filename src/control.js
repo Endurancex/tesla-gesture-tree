@@ -1,0 +1,97 @@
+// 单手控制:先进入画面的手锁定,用水平挥动切换形态
+const DEAD_ZONE = 0.004;
+
+export function createViewControl() {
+  let lockedIndex = null;
+  let lockedPoint = null;
+  let palmHistory = [];
+  let pinchHistory = null;
+
+  const reset = () => {
+    lockedIndex = null;
+    lockedPoint = null;
+    palmHistory = [];
+    pinchHistory = null;
+  };
+
+  return {
+    update(marks, gestures) {
+      if (!marks.length) {
+        palmHistory = [];
+        return { kind: null };
+      }
+
+      if (lockedIndex == null) {
+        lockedIndex = 0;
+        const first = marks[0];
+        lockedPoint = { x: first[9]?.x ?? first[0].x, y: first[9]?.y ?? first[0].y };
+      } else {
+        let nearest = 0;
+        let nearestDist = Infinity;
+        marks.forEach((lm, i) => {
+          const p = { x: lm[9]?.x ?? lm[0].x, y: lm[9]?.y ?? lm[0].y };
+          const d = Math.hypot(p.x - lockedPoint.x, p.y - lockedPoint.y);
+          if (d < nearestDist) {
+            nearest = i;
+            nearestDist = d;
+          }
+        });
+        lockedIndex = nearest;
+      }
+      const lm = marks[lockedIndex];
+      const gesture = gestures[lockedIndex] ?? "none";
+      const point = { x: lm[9]?.x ?? lm[0].x, y: lm[9]?.y ?? lm[0].y };
+      lockedPoint = point;
+      const result = { kind: null };
+
+      if (gesture === "palm") {
+        palmHistory.push(point.x);
+        if (palmHistory.length > 8) palmHistory.shift();
+        if (palmHistory.length >= 5) {
+          const dx = palmHistory[palmHistory.length - 1] - palmHistory[0];
+          if (Math.abs(dx) > 0.18) {
+            result.swipe = dx > 0 ? "left" : "right";
+            palmHistory = [];
+          }
+        }
+        const span = Math.hypot(lm[8].x - lm[20].x, lm[8].y - lm[20].y);
+        const thumbSpan = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+        const spread = Math.max(0, Math.min(1, (span + thumbSpan - 0.28) / 0.42));
+        let speed = 0;
+        if (palmHistory.length >= 2) {
+          speed = Math.min(1, Math.abs(palmHistory[palmHistory.length - 1] - palmHistory[0]) * 4);
+        }
+        result.mode = "explode";
+        result.strength = Math.max(spread, speed);
+        result.kind = "palm";
+        return result;
+      }
+
+      palmHistory = [];
+
+      if (gesture === "fist") {
+        result.mode = "restore";
+        result.kind = "fist";
+        return result;
+      }
+
+      if (gesture === "pinch") {
+        const p = { x: (lm[4].x + lm[8].x) / 2, y: (lm[4].y + lm[8].y) / 2 };
+        if (pinchHistory) {
+          const dx = -(p.x - pinchHistory.x);
+          const dy = p.y - pinchHistory.y;
+          if (Math.hypot(dx, dy) > DEAD_ZONE) {
+            result.kind = "rotate";
+            result.rotate = { yaw: dx * 14, pitch: dy * 14 };
+          }
+        }
+        pinchHistory = p;
+        return result;
+      }
+
+      pinchHistory = null;
+      return result;
+    },
+    reset,
+  };
+}
