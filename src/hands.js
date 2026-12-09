@@ -2,13 +2,12 @@
 import {
   FilesetResolver,
   HandLandmarker,
-} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+} from "../vendor/mediapipe/vision_bundle.mjs";
 
-const WASM_BASE =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const WASM_BASE = new URL("../vendor/mediapipe/wasm", import.meta.url).href;
 // 模型源按顺序尝试:本地 → HF 国内镜像 → Google 官方 CDN
 const MODEL_SOURCES = [
-  "models/hand_landmarker.task",
+  new URL("../models/hand_landmarker.task", import.meta.url).href,
   "https://hf-mirror.com/litert-community/MediaPipe-HandLandmarker-Full/resolve/main/hand_landmarker.task",
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
 ];
@@ -16,26 +15,32 @@ const MODEL_SOURCES = [
 let landmarker = null;
 let initPromise = null;
 
-async function pickModelUrl() {
+async function loadModel() {
+  const errors = [];
   for (const url of MODEL_SOURCES) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
     try {
-      const r = await fetch(url, { method: "HEAD" });
-      if (r.ok) return url;
-    } catch {
-      /* 换下一个源 */
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return new Uint8Array(await response.arrayBuffer());
+    } catch (error) {
+      errors.push(`${url}: ${error.name === "AbortError" ? "下载超时" : error.message}`);
+    } finally {
+      clearTimeout(timer);
     }
   }
-  return MODEL_SOURCES[MODEL_SOURCES.length - 1];
+  throw new Error(`模型下载失败: ${errors.join("; ")}`);
 }
 
 export function initHands() {
   if (!initPromise) {
     initPromise = (async () => {
-      const model = await pickModelUrl();
+      const model = await loadModel();
       const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
       const create = (delegate) =>
         HandLandmarker.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: model, delegate },
+          baseOptions: { modelAssetBuffer: model, delegate },
           runningMode: "VIDEO",
           numHands: 2,
         });

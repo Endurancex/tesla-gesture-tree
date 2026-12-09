@@ -13,7 +13,8 @@ src/tree.js         Three.js 粒子渲染(圣诞树/银河)+ 3D 视角
 src/hands.js        MediaPipe 手势识别(握拳/张手/捏合)
 src/control.js      单手锁定、左右挥动、捏住旋转控制
 src/camera.js       getUserMedia 封装
-models/             (可选)放 hand_landmarker.task,代码自动优先使用
+models/             本地手势模型 hand_landmarker.task
+vendor/mediapipe/   MediaPipe 0.10.14 浏览器模块和 WASM 运行库
 ```
 
 ## 手势
@@ -56,10 +57,11 @@ npx serve .        # 或: python -m http.server 8000
 
 > ⚠️ 摄像头 API 强制要求 HTTPS;车机浏览器只能访问公网地址,访问不了局域网 IP。
 
-## 手势模型自托管(推荐国内用户)
+## 手势模型与运行库
 
-MediaPipe 模型默认从 Google CDN 加载,国内可能慢或失败。下载后放进 `models/` 目录,
-代码会自动优先使用本地模型:
+模型和 MediaPipe 运行库随项目一起部署,请确保 `models/` 和 `vendor/mediapipe/` 下的文件都上传到同一站点。模型约 7.8 MB,两套 WASM 运行库合计约 19 MB;首次加载可能需要较长时间,12 秒后页面会提示继续等待。模型本地下载失败时才会依次尝试镜像和 Google CDN。
+
+如果本地模型文件缺失,可重新下载:
 
 ```bash
 mkdir models
@@ -73,4 +75,4 @@ curl -L -o models/hand_landmarker.task \
 - **仅 AMD Ryzen 车机**:2022 年后 Model 3/Y、新款 S/X(焕新 Model Y ✅);Intel 车机浏览器没有摄像头权限
 - **国行车机**:是否推送了浏览器摄像头能力,以 `test.html` 实测为准
 - 浏览器可能保留地址栏;全屏可用 ABetterTheater 等 YouTube 跳转技巧(可能随固件失效)
-- three.js / MediaPipe 从 jsdelivr CDN 加载;若加载失败可下载到本地 `vendor/` 目录并修改 importmap
+- three.js 仍从 jsdelivr CDN 加载,需要网络访问;MediaPipe 运行库和模型默认从本站加载。

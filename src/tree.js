@@ -202,6 +202,7 @@ export function createTreeScene(canvas, hooks = {}) {
   const galaxySize = new Float32Array(N_PARTICLES);
   const treeAlpha = new Float32Array(N_PARTICLES);
   const galaxyAlpha = new Float32Array(N_PARTICLES);
+  const treeAccent = new Uint8Array(N_PARTICLES);
 
   // 绿色压低红/蓝分量,叠加混合时保持绿色而不发白
   const cNeedleDark = new THREE.Color("#08772a");
@@ -254,6 +255,7 @@ export function createTreeScene(canvas, hooks = {}) {
       treePos[i3 + 2] = Math.sin(a) * rad;
       setTree(i, tmp.copy(cTrunk1).lerp(cTrunk2, Math.random()), rand(0.7, 1.1), y > FOLIAGE_BASE ? 0.25 : 0.85);
     } else if (kind < 0.11) {
+      treeAccent[i] = 1;
       const t = Math.random();
       const a = t * 14 * Math.PI;
       const r = (1 - t) * TREE_R * 1.02 + 0.08;
@@ -262,6 +264,7 @@ export function createTreeScene(canvas, hooks = {}) {
       treePos[i3 + 2] = Math.sin(a) * r;
       setTree(i, pick(LIGHT_COLORS), rand(0.6, 0.95), 0.9);
     } else if (kind < 0.125) {
+      treeAccent[i] = 1;
       layeredTreePos(i3, 0.05, 1);
       setTree(i, pick(ORNAMENT_COLORS), rand(0.8, 1.15), 0.95);
     } else {
@@ -285,6 +288,7 @@ export function createTreeScene(canvas, hooks = {}) {
         treePos[i3 + 2] = Math.sin(Math.random() * Math.PI * 2) * rand(0.05, 0.16);
       }
       if (giftPoint) {
+        treeAccent[i] = 1;
         const giftColors = [new THREE.Color("#e84a58"), new THREE.Color("#ffd166"), new THREE.Color("#5b86ff"), new THREE.Color("#f08ac2")];
         setTree(i, giftColors[Math.floor(Math.random() * giftColors.length)], rand(0.31, 0.42), 0.95);
       } else {
@@ -493,6 +497,7 @@ export function createTreeScene(canvas, hooks = {}) {
     const alpha = geo.attributes.aAlpha.array;
     const k = Math.min(1, dt * 7);
     const morph = u * u * (3 - 2 * u);
+    group.scale.setScalar(1 + explosion * morph * 0.08);
     for (let p = 0; p < N_PARTICLES; p++) {
       const i3 = p * 3;
       const tx = galaxyPos[i3] + (treePos[i3] - galaxyPos[i3]) * morph;
@@ -503,18 +508,16 @@ export function createTreeScene(canvas, hooks = {}) {
       const flowX = (tx / radial) * pulse * (1 - morph) * 0.9;
       const flowY = ((ty - 2) / radial) * pulse * (1 - morph) * 0.7;
       const flowZ = (tz / radial) * pulse * (1 - morph) * 0.9;
-      let accent = 0;
-      if (i3 % 30 === 0) accent = 1;
-      const greenHue = treeCol[i3] < 0.12 && treeCol[i3 + 1] > 0.25 && treeCol[i3 + 2] < 0.25;
-      if (greenHue) accent = 0;
+      const accent = treeAccent[p] * morph;
       // 彩色装饰点按手掌张开程度持续向外炸开
-      const burst = accent * explosion * 16;
+      const burst = accent * explosion * 4.5;
       const burstX = tx / radial * burst;
       const burstY = (ty - 2) / radial * burst;
       const burstZ = tz / radial * burst;
-      pos[i3] += (tx + flowX + burstX - pos[i3]) * k;
-      pos[i3 + 1] += (ty + flowY + burstY - pos[i3 + 1]) * k;
-      pos[i3 + 2] += (tz + flowZ + burstZ - pos[i3 + 2]) * k;
+      const particleEase = accent ? Math.min(1, dt * 14) : k;
+      pos[i3] += (tx + flowX + burstX - pos[i3]) * particleEase;
+      pos[i3 + 1] += (ty + flowY + burstY - pos[i3 + 1]) * particleEase;
+      pos[i3 + 2] += (tz + flowZ + burstZ - pos[i3 + 2]) * particleEase;
       col[i3] = galaxyCol[i3] + (treeCol[i3] - galaxyCol[i3]) * u;
       col[i3 + 1] = galaxyCol[i3 + 1] + (treeCol[i3 + 1] - galaxyCol[i3 + 1]) * u;
       col[i3 + 2] = galaxyCol[i3 + 2] + (treeCol[i3 + 2] - galaxyCol[i3 + 2]) * u;

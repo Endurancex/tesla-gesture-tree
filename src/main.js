@@ -60,15 +60,29 @@ async function enableCamera() {
   }
   stream = cam.stream;
   video.srcObject = stream;
-  await video.play().catch(() => {});
+  try {
+    await video.play();
+  } catch (e) {
+    stream.getTracks().forEach((track) => track.stop());
+    stream = null;
+    video.srcObject = null;
+    autoDemo = true;
+    setStatus(`摄像头视频播放失败: ${e.name ?? "Error"} ${e.message ?? e}`, false);
+    btn.disabled = false;
+    return;
+  }
   // 第二步:手势模型
   try {
     if (!handsReady()) {
       setStatus(`摄像头 OK (${cam.width}×${cam.height}) · 加载手势模型中…`);
-      await Promise.race([
-        initHands(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("模型加载超时 12 秒")), 12000)),
-      ]);
+      const slowTimer = setTimeout(() => {
+        setStatus("摄像头 OK · 手势模型加载较慢，请继续等待…");
+      }, 12000);
+      try {
+        await initHands();
+      } finally {
+        clearTimeout(slowTimer);
+      }
     }
     autoDemo = false;
     detectionFailed = false;
