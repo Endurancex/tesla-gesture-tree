@@ -169,7 +169,15 @@
       summaryEl.innerHTML = "🎉 <b>摄像头可用!</b>你的车可以玩手势圣诞树,打开下方链接";
       summaryEl.className = "summary ok";
     } catch (e) {
-      resultEl.textContent = `❌ 失败: ${e.name || "Error"} — ${e.message || e}`;
+      const tips = {
+        NotAllowedError: "权限被拒绝 → 重新加载页面,再点测试并在弹窗选「允许」",
+        SecurityError: "需要 HTTPS 安全上下文(局域网 IP 不可用)",
+        NotFoundError: "未找到摄像头(需 2026.26+ 固件、AMD 车机、驻车状态)",
+        NotReadableError: "摄像头被占用或无法读取(确认驻车)",
+        OverconstrainedError: "没有符合约束的摄像头模式",
+      };
+      const tip = tips[e?.name] ? ` — ${tips[e.name]}` : "";
+      resultEl.textContent = `❌ 失败: ${e.name || "Error"} — ${e.message || e}${tip}`;
       resultEl.style.color = "#ffb3a7";
       summaryEl.innerHTML = "😢 摄像头不可用 → 圣诞树仍可用「演示模式 + 点按交互」";
       summaryEl.className = "summary bad";
