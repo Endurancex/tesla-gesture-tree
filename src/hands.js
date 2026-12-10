@@ -12,32 +12,99 @@ const MODEL_SOURCES = [
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
 ];
 
+// 模型用 Cache API 缓存:第二次加载直接本地读取,不再下载 7.8MB。
+// 模型文件更新时记得改版本号,避免车机读到旧模型。
+const MODEL_CACHE = "gesture-model-v1";
+const MODEL_TIMEOUT_MS = 30000;
+
 let landmarker = null;
 let initPromise = null;
+let progressCbs = [];
+
+async function fetchBytes(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let cache = null;
+    if (typeof caches !== "undefined") {
+      try {
+        cache = await caches.open(MODEL_CACHE);
+      } catch {
+        cache = null;
+      }
+    }
+    if (cache) {
+      try {
+        const hit = await cache.match(url);
+        if (hit) return new Uint8Array(await hit.arrayBuffer());
+      } catch {
+        /* 缓存读取失败则退回网络下载 */
+      }
+    }
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (cache) {
+      try {
+        cache.put(url, response.clone());
+      } catch {
+        /* 缓存写入失败不影响本次使用 */
+      }
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function loadModel() {
   const errors = [];
   for (const url of MODEL_SOURCES) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
     try {
-      const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return new Uint8Array(await response.arrayBuffer());
+      return await fetchBytes(url, MODEL_TIMEOUT_MS);
     } catch (error) {
       errors.push(`${url}: ${error.name === "AbortError" ? "下载超时" : error.message}`);
-    } finally {
-      clearTimeout(timer);
     }
   }
   throw new Error(`模型下载失败: ${errors.join("; ")}`);
 }
 
-export function initHands() {
+// 预热 WASM 运行库:与模型下载并行,先把 ~9.4MB 的 .wasm 拉进 HTTP 缓存。
+// MediaPipe 真正加载时直接命中缓存,总等待时间从「模型+引擎」变成「两者中较慢的那个」。
+async function prewarmWasm(vision) {
+  try {
+    // 与 MediaPipe 内部 isSimdSupported 相同的探测:一段带 SIMD 指令的最小 wasm
+    const probe = new Uint8Array([
+      0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0,
+      65, 0, 253, 15, 253, 98, 11,
+    ]);
+    const simd = await WebAssembly.instantiate(probe).then(
+      () => true,
+      () => false
+    );
+    // URL 必须与 MediaPipe 内部 fetch 的完全一致,缓存才能命中
+    const url = `${WASM_BASE}/vision_wasm_${simd ? "" : "no"}simd_internal.wasm`;
+    await fetch(url).then((r) => r.arrayBuffer());
+  } catch {
+    /* 预热失败不致命,MediaPipe 会自己下载 */
+  }
+}
+
+export function initHands(onProgress) {
+  if (typeof onProgress === "function") progressCbs.push(onProgress);
   if (!initPromise) {
     initPromise = (async () => {
-      const model = await loadModel();
-      const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+      const report = (stage) => progressCbs.forEach((cb) => cb(stage));
+      // 模型与 WASM 引擎互不依赖,并行下载
+      const modelP = loadModel().then((m) => {
+        report("model");
+        return m;
+      });
+      const engineP = FilesetResolver.forVisionTasks(WASM_BASE).then((vision) => {
+        report("engine");
+        return prewarmWasm(vision).then(() => vision);
+      });
+      const [model, vision] = await Promise.all([modelP, engineP]);
+      report("init");
       const create = (delegate) =>
         HandLandmarker.createFromOptions(vision, {
           baseOptions: { modelAssetBuffer: model, delegate },

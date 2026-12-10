@@ -84,10 +84,17 @@ async function enableCamera() {
     if (!handsReady()) {
       setStatus(`摄像头 OK (${cam.width}×${cam.height}) · 加载手势模型中…`);
       const slowTimer = setTimeout(() => {
-        setStatus("摄像头 OK · 手势模型加载较慢，请继续等待…");
+        setStatus("摄像头 OK · 首次加载需下载约 17MB,请继续等待…");
       }, 12000);
       try {
-        await initHands();
+        await initHands((stage) => {
+          if (stage === "init") {
+            setStatus("摄像头 OK · 初始化手势识别…");
+          } else {
+            const which = stage === "model" ? "手势模型" : "识别引擎";
+            setStatus(`摄像头 OK · ${which}已就绪,继续下载剩余部分…`);
+          }
+        });
       } finally {
         clearTimeout(slowTimer);
       }
