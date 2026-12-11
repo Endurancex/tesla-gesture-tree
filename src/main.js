@@ -5,7 +5,7 @@ import { createViewControl } from "./control.js";
 import { gestureFeatures, GESTURE_TUNING } from "./gesture.js";
 import { startCamera, cameraErrorMessage } from "./camera.js";
 import { cycleMode } from "./modes.js";
-import { initHands, handsReady, detectHands, loadTrace, downloadedFromNetwork } from "./hands.js";
+import { initHands, handsReady, detectHands, loadTrace, downloadedFromNetwork, loadProgress } from "./hands.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("scene");
@@ -143,13 +143,42 @@ function nowMs() {
 }
 
 function setStatus(text, ok = true) {
+  statusEl.hidden = false;
   statusEl.textContent = text;
   statusEl.title = text;
   statusEl.dataset.ok = ok ? "1" : "0";
 }
 
-// 页面加载后立即后台预加载手势模型(几 MB,先下载好)
-initHands().catch(() => setStatus("手势模型加载失败(网络不可达?)", false));
+// 界面收起/展开(开关逻辑在 index.html 内联脚本里,这里只发事件)
+const uiCollapse = (c) => window.dispatchEvent(new CustomEvent(c ? "ui-collapse" : "ui-expand"));
+
+// 加载进度:模型 / 引擎 / 初始化 三步,状态栏只写「n/3」+ 当前在做什么,保持简短
+// 顶部进度条:随 hands.js 的 loadprogress 事件更新,加载完成后淡出;状态胶囊"已就绪"1.5 秒后也隐藏
+const loadbar = $("loadbar");
+const loadFill = loadbar.firstElementChild;
+function showLoadPct() {
+  if (handsReady()) return;
+  const pct = Math.round(loadProgress() * 100);
+  loadFill.style.width = pct + "%";
+  loadbar.setAttribute("aria-valuenow", String(pct));
+}
+window.addEventListener("loadprogress", showLoadPct);
+function finishLoadBar(ok) {
+  loadbar.classList.toggle("err", !ok);
+  loadFill.style.width = "100%";
+  if (ok) setTimeout(() => loadbar.classList.add("done"), 400);
+}
+const loadSteps = new Set();
+const STAGES = { model: "模型", engine: "引擎", init: "初始化" };
+function renderLoad() {
+  const left = ["model", "engine"].filter((k) => !loadSteps.has(k)).map((k) => STAGES[k]);
+  const pct = Math.round(loadProgress() * 100);
+  setStatus(loadSteps.has("init") ? `⏳ 加载 ${pct}% · 初始化` : `⏳ 加载 ${pct}% · ${left.length ? `等${left.join("、")}` : "初始化"}`);
+}
+function onStage(stage) {
+  loadSteps.add(stage);
+  if (!handsReady()) renderLoad();
+}
 
 // 摄像头按钮是开关:未开启显示「启动摄像头」,开启后显示「关闭摄像头」,再点即关闭并回到演示模式
 function setCamBtn(on) {
@@ -168,6 +197,7 @@ function disableCamera() {
   gestureEl.textContent = GESTURE_TEXT.none;
   setCamBtn(false);
   setStatus("摄像头已关闭 → 自动演示中");
+  uiCollapse(false);
 }
 
 async function enableCamera() {
@@ -176,12 +206,13 @@ async function enableCamera() {
   // 第一步:摄像头(失败与模型加载分开报告,避免误导)
   let cam;
   try {
-    setStatus("请求摄像头权限…");
+    setStatus("⏳ 请求摄像头…");
     cam = await startCamera();
   } catch (e) {
     setStatus(`${cameraErrorMessage(e)} → 演示模式`, false);
     autoDemo = true;
     btn.disabled = false;
+    uiCollapse(false);
     return;
   }
   stream = cam.stream;
@@ -210,35 +241,23 @@ async function enableCamera() {
   // 第二步:手势模型
   try {
     if (!handsReady()) {
-      setStatus(`摄像头 OK (${cam.width}×${cam.height}) · 加载手势模型中…`);
-      const slowTimer = setTimeout(() => {
-        setStatus(
-          downloadedFromNetwork()
-            ? "摄像头 OK · 正在下载手势模型和识别引擎(约 17MB,下载后会缓存),请继续等待…"
-            : "摄像头 OK · 模型已在本地缓存,正在初始化识别引擎,请稍候…"
-        );
-      }, 12000);
-      try {
-        await initHands((stage) => {
-          if (stage === "init") {
-            setStatus("摄像头 OK · 初始化手势识别…");
-          } else {
-            const which = stage === "model" ? "手势模型" : "识别引擎";
-            setStatus(`摄像头 OK · ${which}已就绪,继续下载剩余部分…`);
-          }
-        });
-      } finally {
-        clearTimeout(slowTimer);
-      }
+      renderLoad();
+      await initHands();
     }
     autoDemo = false;
     detectionFailed = false;
-    setStatus(
-      `摄像头已开启 ${cam.width}×${cam.height}${cam.label ? ` (${cam.label})` : ""} · 把手举到舱内摄像头视野内`
-    );
+    finishLoadBar(true);
+    const ready = "✅ 已就绪 · 把手举到摄像头前";
+    setStatus(ready);
+    setTimeout(() => {
+      if (statusEl.textContent === ready) statusEl.hidden = true; // 初始化结束后状态条自动隐藏,出错时会重新显示
+    }, 1500);
+    uiCollapse(true); // 初始化完成且摄像头已开:收起按钮栏,让出画面
   } catch (e) {
-    setStatus(`摄像头 OK,但手势模型加载失败: ${e.message ?? e} → 演示模式`, false);
+    finishLoadBar(false);
+    setStatus(`手势模型加载失败: ${e.message ?? e} → 演示模式`, false);
     autoDemo = true;
+    uiCollapse(false);
   }
   btn.disabled = false;
 }
@@ -415,3 +434,7 @@ window.visualViewport?.addEventListener("resize", onResize);
 onResize();
 
 requestAnimationFrame(frame);
+
+// 页面打开即自动开始:后台加载手势模型 + 请求摄像头(浏览器会弹权限提示);失败则展开按钮栏供手动重试
+initHands(onStage).catch(() => {});
+enableCamera();

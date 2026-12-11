@@ -44,7 +44,9 @@ async function fetchBlobCached(url) {
     const hit = cache && (await cache.match(url));
     if (hit) {
       trace("WASM 命中本地缓存");
-      return await hit.blob();
+      const b = await hit.blob();
+      setProg("wasm", 1);
+      return b;
     }
   } catch {
     /* 退回网络 */
@@ -52,14 +54,17 @@ async function fetchBlobCached(url) {
   fetchedFromNetwork = true;
   const response = await fetch(url);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  let putP = null;
   if (cache) {
     try {
-      await cache.put(url, response.clone());
+      putP = cache.put(url, response.clone()).catch(() => {});
     } catch {
       /* 缓存写入失败不影响本次使用 */
     }
   }
-  return await response.blob();
+  const buf = await readWithProgress(response, "wasm", 9.0e6);
+  await putP;
+  return new Blob([buf], { type: "application/wasm" });
 }
 const MODEL_TIMEOUT_MS = 30000;
 
@@ -71,6 +76,45 @@ export function trace(msg) {
   loadTrace.push(line);
   console.log("[load]", line);
   window.dispatchEvent(new Event("loadtrace"));
+}
+
+// 加载总进度 0..1:模型 40% + WASM 引擎 40% + 初始化 20%,通过 "loadprogress" 事件通知界面
+const prog = { model: 0, wasm: 0, init: 0 };
+export function loadProgress() {
+  return 0.4 * prog.model + 0.4 * prog.wasm + 0.2 * prog.init;
+}
+function setProg(key, v) {
+  prog[key] = Math.max(prog[key], Math.min(1, v));
+  window.dispatchEvent(new Event("loadprogress"));
+}
+// 边下载边读取,按字节上报进度;拿不到 Content-Length(如压缩传输)时按预估大小估算
+async function readWithProgress(response, key, guessBytes) {
+  // 压缩传输时 Content-Length 是压缩后大小,而读到的是解压后字节,不能混用 → 用预估的原始大小
+  const encoded = !!response.headers.get("content-encoding");
+  const total = (!encoded && Number(response.headers.get("content-length"))) || guessBytes;
+  if (!response.body?.getReader) {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    setProg(key, 1);
+    return buf;
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+    setProg(key, Math.min(0.99, got / total));
+  }
+  const out = new Uint8Array(got);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  setProg(key, 1);
+  return out;
 }
 
 let landmarker = null;
@@ -94,7 +138,9 @@ async function fetchBytes(url, timeoutMs) {
         const hit = await cache.match(url);
         if (hit) {
           trace("模型命中本地缓存");
-          return new Uint8Array(await hit.arrayBuffer());
+          const cached = new Uint8Array(await hit.arrayBuffer());
+          setProg("model", 1);
+          return cached;
         }
       } catch {
         /* 缓存读取失败则退回网络下载 */
@@ -106,14 +152,17 @@ async function fetchBytes(url, timeoutMs) {
     const response = await fetch(url, { signal: controller.signal });
     trace(`  响应头 ${(performance.now() - t).toFixed(0)}ms HTTP ${response.status}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    // 缓存写入与下载并行(不 await 在前面,否则进度条会卡住再一下跳满)
+    let putP = null;
     if (cache) {
       try {
-        await cache.put(url, response.clone());
+        putP = cache.put(url, response.clone()).catch(() => {});
       } catch {
         /* 缓存写入失败不影响本次使用 */
       }
     }
-    const buf = new Uint8Array(await response.arrayBuffer());
+    const buf = await readWithProgress(response, "model", 7.8e6);
+    await putP;
     const ms = performance.now() - t;
     trace(`  下载完成 ${(buf.length / 1048576).toFixed(1)}MB 用时 ${ms.toFixed(0)}ms (${(buf.length / 1024 / (ms / 1000) / 1024).toFixed(2)}MB/s)`);
     return buf;
@@ -157,11 +206,13 @@ export function initHands(onProgress) {
           const wasmUrl = URL.createObjectURL(blob);
           return { vision: { ...vision, wasmBinaryPath: wasmUrl }, wasmUrl };
         } catch {
+          setProg("wasm", 1);
           return { vision, wasmUrl: null };
         }
       });
       const [model, { vision, wasmUrl }] = await Promise.all([modelPromise, visionPromise]);
       report("init");
+      setProg("init", 0.3);
       try {
         const create = async (delegate) => {
           const tc = performance.now();
@@ -174,6 +225,7 @@ export function initHands(onProgress) {
             minHandPresenceConfidence: MIN_PRESENCE_CONF,
             minTrackingConfidence: MIN_TRACKING_CONF,
           });
+          setProg("init", 1);
           trace(`  识别器就绪 delegate=${delegate} 用时 ${(performance.now() - tc).toFixed(0)}ms`);
           return lm;
         };

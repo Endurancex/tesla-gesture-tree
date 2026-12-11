@@ -163,6 +163,18 @@
   }
   #testlink:hover { color: #fff; }
 
+  #loadbar {
+    position: fixed; left: 0; right: 0; top: 0; height: 3px; z-index: 50; pointer-events: none;
+    background: rgba(255,255,255,.08); transition: opacity .5s;
+  }
+  #loadbar i {
+    display: block; height: 100%; width: 0; border-radius: 0 3px 3px 0;
+    background: linear-gradient(90deg, #6ef3c5, #7fd6ff, #b79cff); box-shadow: 0 0 10px rgba(127,214,255,.7);
+    transition: width .25s ease-out;
+  }
+  #loadbar.done { opacity: 0; }
+  #loadbar.err i { background: #ff6b6b; box-shadow: none; }
+  #status[hidden] { display: none; }
   #panel-toggle {
     position: fixed; top: max(var(--pad), env(safe-area-inset-top)); right: max(var(--pad), env(safe-area-inset-right));
     z-index: 5; width: 40px; height: 40px; padding: 0; border-radius: 50%; pointer-events: auto;
@@ -355,6 +367,7 @@
 <body>
 <canvas id="scene"></canvas>
 
+<div id="loadbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="加载进度"><i></i></div>
 <div id="ui">
   <button id="panel-toggle" aria-label="隐藏/显示按钮栏" aria-expanded="true" title="隐藏/显示按钮栏">✕</button>
   <div id="guide-wrap">
@@ -452,6 +465,8 @@
     if (persist) try { localStorage.setItem(KEY, c ? "1" : "0"); } catch (e) {}
   }
   set(saved === null ? small : saved === "1", false);
+  window.addEventListener("ui-collapse", function () { set(true, false); });
+  window.addEventListener("ui-expand", function () { set(false, false); });
   b.addEventListener("click", function () { set(!document.body.classList.contains("ui-collapsed"), true); });
 })();
 </script>
