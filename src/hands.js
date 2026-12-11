@@ -170,6 +170,7 @@ export function classifyGesture(lm, aspect = 4 / 3) {
   // 另外三指也弯着的捏合(如捏小东西):食指不能蜷起,且指尖要离开掌心
   if (gap < GAP_STRICT && index > 0.65 && thumbPalm > 0.75 && indexPalm > 0.8) return "pinch";
 
+  if (index > 0.85 && others.every((value) => value < 0.7) && indexPalm > 1.1 && gap > 0.35) return "point";
   if ((middle + ring + pinky) / 3 < FIST_CURL && index < 0.9) return "fist";
   if (straight.filter((v) => v > 0.8).length >= 3 && gap > 0.4) return "palm";
 

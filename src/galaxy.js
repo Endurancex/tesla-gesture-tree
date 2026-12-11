@@ -8,7 +8,7 @@ const normal = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(TAU 
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
 // R 半径, arms 旋臂数, wind 缠绕度, h 盘面指数标长, thick 盘厚占比, size 星点大小系数
-const MAIN = { R: 19, arms: 4, wind: 3.2, h: 6.5, thick: 0.03, size: 1, inner: "#ffc78a", outer: "#4f78ff" };
+const MAIN = { R: 19, arms: 4, wind: 3.2, h: 6.5, thick: 0.03, size: 1, inner: "#fff0d6", outer: "#8cb8ff" };
 
 const armAngle = (p, arm, r) => (arm * TAU) / p.arms + p.wind * Math.log(1 + r / (0.12 * p.R));
 
@@ -88,7 +88,7 @@ function spiralFill(p) {
   const cOut = new THREE.Color(p.outer);
   const cBulge = new THREE.Color("#ffd9a0");
   const cYoung = new THREE.Color("#b8d2ff");
-  const cHII = new THREE.Color("#ff7aa8");
+  const cHII = new THREE.Color("#c5bfff");
   const norm = 1 - Math.exp(-p.R / p.h);
   return (s) => {
     if (Math.random() < 0.16) {
@@ -129,7 +129,7 @@ function spiralFill(p) {
 
 // 暗尘埃带:贴着旋臂内侧,用普通混合压暗背后的星光
 function dustFill(p) {
-  const cDust = new THREE.Color("#1b100b");
+  const cDust = new THREE.Color("#111525");
   return (s) => {
     const r = p.R * rand(0.14, 0.8);
     const a = armAngle(p, Math.floor(Math.random() * p.arms), r) - 0.2 + normal() * 0.06;
@@ -137,7 +137,7 @@ function dustFill(p) {
     s.z = Math.sin(a) * r;
     s.y = normal() * 0.02 * p.R;
     s.color.copy(cDust);
-    s.size = rand(1.0, 2.2) * p.size;
+    s.size = rand(0.5, 1.1) * p.size;
     s.alpha = 0.16;
   };
 }
@@ -225,7 +225,7 @@ export function createGalaxy() {
   const main = addGalaxy(MAIN, [0, 2, -14], [0.85, 0, 0.25], { stars: 130000, halo: 6000, dust: 12000 }, 0.05);
 
   // 旋臂上的大片彩色星云与明亮的星系核
-  const cNebula = ["#ff5fa0", "#8a6bff", "#4fb6ff"].map((c) => new THREE.Color(c));
+  const cNebula = ["#b5bfff", "#8a6bff", "#4fb6ff"].map((c) => new THREE.Color(c));
   for (let i = 0; i < 36; i++) {
     const r = MAIN.R * rand(0.3, 0.95);
     const a = armAngle(MAIN, Math.floor(Math.random() * MAIN.arms), r) + normal() * 0.1;
@@ -256,7 +256,7 @@ export function createGalaxy() {
         pts.material.uniforms.uTime.value = time;
         pts.material.uniforms.uOpacity.value = visibility;
       }
-      for (const s of sprites) s.material.opacity = s.userData.base * visibility * (1 + explosion * 2.4);
+      for (const s of sprites) s.material.opacity = s.userData.base * visibility / (1 + explosion * 1.5);
       root.scale.setScalar(1 + explosion * 2.2);
     },
     setPixelRatio(pr) {

@@ -6,18 +6,32 @@ export function createViewControl() {
   let lockedPoint = null;
   let palmHistory = [];
   let pinchHistory = null;
+  let pointFrames = 0;
+  let releaseFrames = 0;
+  let fireworkArmed = true;
+
+  const releasePoint = () => {
+    pointFrames = 0;
+    releaseFrames++;
+    if (releaseFrames >= 3) fireworkArmed = true;
+  };
 
   const reset = () => {
     lockedIndex = null;
     lockedPoint = null;
     palmHistory = [];
     pinchHistory = null;
+    pointFrames = 0;
+    releaseFrames = 0;
+    fireworkArmed = true;
   };
 
   return {
     update(marks, gestures, now = performance.now()) {
       if (!marks.length) {
         palmHistory = [];
+        pinchHistory = null;
+        releasePoint();
         return { kind: null };
       }
 
@@ -44,6 +58,20 @@ export function createViewControl() {
       lockedPoint = point;
       const result = { kind: null };
 
+      if (gesture === "point") {
+        palmHistory = [];
+        pinchHistory = null;
+        releaseFrames = 0;
+        pointFrames++;
+        result.kind = "point";
+        if (fireworkArmed && pointFrames >= 3) {
+          result.firework = true;
+          fireworkArmed = false;
+        }
+        return result;
+      }
+
+      releasePoint();
       if (gesture === "palm") {
         palmHistory.push({ ...point, time: now });
         palmHistory = palmHistory.filter((sample) => now - sample.time <= 700);

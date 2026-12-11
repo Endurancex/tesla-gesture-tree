@@ -13,7 +13,12 @@ const gestureEl = $("gesture");
 const fpsEl = $("fps");
 
 const audio = createAudio();
-const scene = createTreeScene(canvas, { onMode: audio.setMode });
+const scene = createTreeScene(canvas, {
+  onMode: (mode) => {
+    audio.setMode(mode);
+    $("btn-firework").disabled = mode !== "tree";
+  },
+});
 // 浏览器要求用户操作后才能出声,之后手势触发的音效正常播放
 document.addEventListener("pointerdown", audio.unlock);
 document.addEventListener("keydown", audio.unlock);
@@ -32,6 +37,7 @@ const GESTURE_TEXT = {
   fist: "✊ 握拳 → 还原",
   palm: "🖐 张手 → 爆炸放大",
   rotate: "🤏 捏住移动 → 3D 旋转",
+  point: "☝️ 竖起食指 → 圣诞树烟花",
   none: "🤚 未检测到手",
 };
 
@@ -137,6 +143,7 @@ function frame(now) {
       const action = viewControl.update(marks, gestures, now);
 
       if (action.rotate) scene.rotateBy(action.rotate.yaw, action.rotate.pitch);
+      if (action.firework) scene.launchFirework();
       if (action.mode === "explode") {
         scene.setExplosion(action.strength ?? 1);
       } else if (action.mode === "restore") {
@@ -197,6 +204,7 @@ $("btn-galaxy").addEventListener("click", () => {
   scene.setMode("galaxy");
 });
 $("btn-reset").addEventListener("click", () => scene.resetView());
+$("btn-firework").addEventListener("click", () => scene.launchFirework());
 $("btn-sound").addEventListener("click", (e) => {
   audio.setMuted(!audio.isMuted());
   e.currentTarget.textContent = audio.isMuted() ? "🔇 静音" : "🔊 声音";
@@ -209,7 +217,7 @@ $("btn-fs").addEventListener("click", () => {
 // 禁止页面拖动/缩放(车机浏览器可能把页面拖走,导致只能看到一部分画面)
 document.addEventListener(
   "touchmove",
-  (e) => e.preventDefault(),
+  (e) => { if (!e.target.closest("#controls")) e.preventDefault(); },
   { passive: false }
 );
 document.addEventListener("gesturestart", (e) => e.preventDefault());

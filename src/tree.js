@@ -27,6 +27,48 @@ const POINT_VERTEX = `
   }
 `;
 
+// GPU-driven lifecycle vertex shader — Bruno Simon / Three.js Journey pattern
+const FIREWORK_VERTEX = `
+  attribute float aSize;
+  attribute float aPhase;
+  attribute float aAlpha;
+  uniform float uPixelRatio;
+  uniform float uProgress;
+  uniform float uTime;
+  varying vec3 vColor;
+  varying float vFade;
+
+  void main() {
+    vColor = color;
+
+    // aAlpha repurposed as per-particle lifetime fraction (0.25=dies fast, 1.0=full life)
+    float localP = clamp(uProgress / max(aAlpha, 0.25), 0.0, 1.0);
+
+    // Size envelope: fast bloom (0→0.1), hold, shrink (0.58→1.0)
+    float szOpen  = smoothstep(0.0, 0.1, localP);
+    float szClose = 1.0 - smoothstep(0.58, 1.0, localP);
+    float szEnv   = min(szOpen, szClose);
+
+    // Twinkle: begins at mid-life, intensifies as stars die — matches real firework glitter
+    float twAmt = smoothstep(0.42, 0.78, localP);
+    float tw    = 1.0 - twAmt * (0.65 + 0.35 * sin(uTime * 26.0 + aPhase * 6.28318 * 11.0));
+    tw = max(0.01, tw);
+
+    vFade = szEnv * tw;
+
+    // Push dead particles off-screen (avoids Windows' 1px min-PointSize clamp)
+    if (vFade < 0.015) {
+      gl_Position = vec4(9999.0, 9999.0, 0.0, 1.0);
+      gl_PointSize = 0.0;
+      return;
+    }
+
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = min(aSize * szEnv * uPixelRatio * (200.0 / -mv.z), 240.0 * uPixelRatio);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
 function makePointsMaterial(twinkle) {
   return new THREE.ShaderMaterial({
     vertexColors: true,
@@ -52,6 +94,41 @@ function makePointsMaterial(twinkle) {
         float glow = smoothstep(0.5, 0.0, d);
         float tw = 1.0 - uTwinkle * (0.5 + 0.5 * sin(uTime * 2.2 + vPhase * 6.28318));
         gl_FragColor = vec4(vColor, glow * glow * tw * vAlpha * uOpacity);
+      }
+    `,
+  });
+}
+
+function makeFireworkMaterial() {
+  return new THREE.ShaderMaterial({
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime:      { value: 0 },
+      uPixelRatio: { value: 1 },
+      uProgress:  { value: 0 },
+    },
+    vertexShader: FIREWORK_VERTEX,
+    // 8-ray sparkle star pattern — matches real firework star shape
+    fragmentShader: `
+      varying vec3 vColor;
+      varying float vFade;
+      void main() {
+        if (vFade < 0.015) discard;
+        vec2 uv = gl_PointCoord - 0.5;
+        float d = length(uv);
+        if (d > 0.5) discard;
+        float core = smoothstep(0.5, 0.0, d);
+        // Axial 4-ray cross
+        float cr4  = max(0.0, 0.17 - min(abs(uv.x), abs(uv.y))) / 0.17 * max(0.0, 0.5 - d) * 2.2;
+        // Diagonal 4-ray cross
+        vec2 d45   = abs(vec2(uv.x + uv.y, uv.x - uv.y)) * 0.7071;
+        float cr4d = max(0.0, 0.17 - min(d45.x, d45.y))  / 0.17 * max(0.0, 0.5 - d) * 2.2;
+        float spark = core * core * 1.2 + cr4 * 0.55 + cr4d * 0.4;
+        gl_FragColor = vec4(vColor, spark * vFade);
       }
     `,
   });
@@ -181,6 +258,8 @@ export function createTreeScene(canvas, hooks = {}) {
   const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 100);
   camera.position.set(0, 2.2, 8.2);
   camera.lookAt(0, 2.3, 0);
+  scene.add(camera);
+  const fireworks = [];
 
   // 树绕 y=2 的中心做 3D 翻转,避免树根被甩出画面;树自身的缓慢自转在 group 上
   const pivot = new THREE.Group();
@@ -457,6 +536,104 @@ export function createTreeScene(canvas, hooks = {}) {
     explosionTarget = value;
   }
 
+  // 烟花主题配色方案:每次随机一个主题
+  const FW_THEMES = [
+    ["#ffe94d", "#ffb300", "#fff5a0", "#ffcc00"],   // 金色
+    ["#ff5577", "#ff99bb", "#ff2255", "#ffddee"],   // 玫瑰
+    ["#44eeff", "#00bbdd", "#aaf8ff", "#0088cc"],   // 冰蓝
+    ["#cc55ff", "#ee88ff", "#ff33dd", "#ddaaff"],   // 紫粉
+    ["#55ff99", "#00dd66", "#aaffcc", "#00ffaa"],   // 翠绿
+    ["#ff8800", "#ffcc44", "#ff5500", "#ffdd99"],   // 橙焰
+    ["#ffffff", "#ddeeff", "#aaccff", "#ffeecc"],   // 银白
+  ];
+
+  function launchFirework() {
+    if (uTarget !== 1 || fireworks.length >= 6) return;
+    const count = 340;
+    const geometry = makePointGeometry(count);
+    const positions = geometry.attributes.position.array;
+    const colors = geometry.attributes.color.array;
+    const sizes = geometry.attributes.aSize.array;
+    const alpha = geometry.attributes.aAlpha.array;
+    const velocity = new Float32Array(count * 3);
+    const phases = geometry.attributes.aPhase.array;
+
+    const theme = FW_THEMES[Math.floor(Math.random() * FW_THEMES.length)];
+    const palette = theme.map((c) => new THREE.Color(c));
+    const white = new THREE.Color("#ffffff");
+
+    // 靠近镜头,粒子显示更大;高度偏上方
+    const depth = 3.5;
+    const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth;
+    const cx = rand(-0.55, 0.55) * halfHeight * camera.aspect;
+    const cy = rand(0.48, 0.88) * halfHeight;   // 画面上半部分
+    const center = [cx, cy, -depth];
+
+    for (let index = 0; index < count; index++) {
+      const offset = index * 3;
+      phases[index] = Math.random();
+
+      // 前 10 个粒子是明亮的核心闪光粒子(速度极慢,超大)
+      if (index < 10) {
+        velocity[offset] = rand(-0.1, 0.1);
+        velocity[offset + 1] = rand(-0.1, 0.1);
+        velocity[offset + 2] = 0;
+        positions.set(center, offset);
+        colors.set([white.r, white.g, white.b], offset);
+        sizes[index] = rand(1.0, 1.8);
+        alpha[index] = 1;
+        continue;
+      }
+
+      // 其余粒子:球形爆炸,带轻微上扬
+      const angle = rand(0, Math.PI * 2);
+      const cosTheta = rand(-1, 1);
+      const sinTheta = Math.sqrt(Math.max(0, 1 - cosTheta * cosTheta));
+
+      // 分层速度:快粒子拉出长弧,慢粒子近处密集
+      const speedBand = Math.random();
+      const speed = speedBand < 0.3
+        ? rand(0.4, 1.2)   // 慢:核心密集火花
+        : speedBand < 0.8
+          ? rand(1.5, 3.2)  // 中:主弧线
+          : rand(3.0, 4.8); // 快:长拖尾
+
+      velocity[offset]     = Math.cos(angle) * sinTheta * speed;
+      velocity[offset + 1] = cosTheta * speed + rand(0.1, 0.4); // 轻微上扬
+      velocity[offset + 2] = Math.sin(angle) * sinTheta * speed * 0.25;
+
+      positions.set(center, offset);
+
+      // 颜色:70% 主题色,15% 白色闪光,15% 第二主题色
+      const rnd = Math.random();
+      const color = rnd < 0.15 ? white : pick(palette);
+      colors.set([color.r, color.g, color.b], offset);
+
+      // 粒子大小分布:大中小混合,快粒子更细(拖尾感)
+      sizes[index] = speed > 3.0
+        ? rand(0.1, 0.22)   // 快速细长粒子
+        : rand(0.28, 0.65); // 主体大粒子
+      alpha[index] = 1;
+    }
+
+    const material = makeFireworkMaterial();
+    material.depthTest = false;
+    material.uniforms.uPixelRatio.value = renderer.getPixelRatio();
+    const points = new THREE.Points(geometry, material);
+    points.frustumCulled = false;
+    points.renderOrder = 20;
+    camera.add(points);
+    fireworks.push({ points, velocity, age: 0, duration: 3.8 });
+  }
+
+  function removeFirework(index) {
+    const firework = fireworks[index];
+    camera.remove(firework.points);
+    firework.points.geometry.dispose();
+    firework.points.material.dispose();
+    fireworks.splice(index, 1);
+  }
+
 
   canvas.addEventListener("pointerdown", (e) => {
     dragLast = [e.clientX, e.clientY];
@@ -479,6 +656,33 @@ export function createTreeScene(canvas, hooks = {}) {
 
   function update(dt) {
     timeSec += dt;
+    for (let index = fireworks.length - 1; index >= 0; index--) {
+      const firework = fireworks[index];
+      firework.age += dt;
+      const dur = firework.duration ?? 3.8;
+      if (firework.age >= dur) {
+        removeFirework(index);
+        continue;
+      }
+      const t = firework.age / dur; // 0→1
+      const positions = firework.points.geometry.attributes.position;
+      // 空气阻力:速度随时间衰减
+      const drag = Math.exp(-dt * 1.1);
+      for (let offset = 0; offset < positions.array.length; offset += 3) {
+        firework.velocity[offset]     *= drag;
+        firework.velocity[offset + 2] *= drag;
+        firework.velocity[offset + 1] = firework.velocity[offset + 1] * drag - 1.2 * dt;
+        positions.array[offset]     += firework.velocity[offset] * dt;
+        positions.array[offset + 1] += firework.velocity[offset + 1] * dt;
+        positions.array[offset + 2] += firework.velocity[offset + 2] * dt;
+      }
+      positions.needsUpdate = true;
+      // 淡出曲线:前 15% 保持全亮,之后平滑衰减到 0
+      const fadeIn = Math.min(1, t / 0.15);
+      const fadeOut = t < 0.15 ? 1.0 : Math.max(0, 1 - (t - 0.15) / 0.85);
+      firework.points.material.uniforms.uOpacity.value = fadeIn * fadeOut * fadeOut;
+      firework.points.material.uniforms.uTime.value = timeSec;
+    }
     u += (uTarget - u) * Math.min(1, dt * 2.2);
     explosion += (explosionTarget - explosion) * Math.min(1, dt * 12);
 
@@ -593,8 +797,14 @@ export function createTreeScene(canvas, hooks = {}) {
     rotateBy,
     resetView,
     setExplosion,
+    launchFirework,
     setMode: (m) => {
-      uTarget = m === "tree" ? 1 : 0;
+      const nextTarget = m === "tree" ? 1 : 0;
+      if (nextTarget !== uTarget) resetView();
+      uTarget = nextTarget;
+      if (nextTarget === 0) {
+        while (fireworks.length) removeFirework(fireworks.length - 1);
+      }
       hooks.onMode?.(m);
     },
   };
