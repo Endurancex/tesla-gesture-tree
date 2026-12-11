@@ -1,13 +1,27 @@
 // 粒子场景:圣诞树 / 多星系银河(Three.js + 自定义点着色器),支持手势 3D 自由旋转与缩放
 import * as THREE from "three";
 import { createGalaxy } from "./galaxy.js";
+import { createFlythrough } from "./flythrough.js";
+import { FW_THEMES, FW_SHAPES, FW_PARAMS, FW_KV, FW_EMBER, FW_GOLD, FW_FRAGMENT, FW_BURST_VERT, FW_ROCKET_VERT, FW_ROCKET_FRAGMENT, FW_ROCKET_K, fwGenBurst } from "./fireworkfx.js";
 
-const N_PARTICLES = 16000; // 圣诞树粒子,切到银河时飞散淡出
+// 圣诞树粒子数:桌面 48000(原 16000);低配(<=4 核或 <=4GB 内存)降为一半
+const LOW_END = typeof navigator !== "undefined" && ((navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4);
+const N_PARTICLES = LOW_END ? 24000 : 48000;
+// 点数变多后加法混合会变亮:按点数比例压低单点 alpha / size(以 16000 为基准)
+const DENSITY = 16000 / N_PARTICLES;
+const ALPHA_K = Math.pow(DENSITY, 0.8);
+const SIZE_K = Math.pow(DENSITY, 0.3);
+const GIFT_STEP = Math.round(30 * Math.sqrt(N_PARTICLES / 16000));
+const LIGHT_FRAC = 0.35 + 0.65 * DENSITY; // 彩灯/装饰占比随点数缩小,数量只增约 1.5 倍,避免满树过亮
 const N_SNOW = 600;
 const TREE_H = 4.6;
 const FOLIAGE_BASE = 1.2; // 树叶从这个高度开始,下面露出树干
 const TREE_R = 2.0;
 const LAYERS = 6;
+// 烟花:树模式爆点离镜头 ~3.5,穿梭模式 ~25~60 且半径 ~7.7;按 角尺寸 一致折算,烟花总体比树小(直径约树高 0.5~0.7 倍)
+const FW_UNIT = 0.14; // 穿梭世界单位 -> 树场景单位
+const FW_PER = LOW_END ? 800 : 1500; // 每个烟花粒子数(与穿梭一致;低配减量)
+const FW_MAX = LOW_END ? 3 : 5; // 同屏烟花上限
 
 const POINT_VERTEX = `
   attribute float aSize;
@@ -27,48 +41,6 @@ const POINT_VERTEX = `
   }
 `;
 
-// GPU-driven lifecycle vertex shader — Bruno Simon / Three.js Journey pattern
-const FIREWORK_VERTEX = `
-  attribute float aSize;
-  attribute float aPhase;
-  attribute float aAlpha;
-  uniform float uPixelRatio;
-  uniform float uProgress;
-  uniform float uTime;
-  varying vec3 vColor;
-  varying float vFade;
-
-  void main() {
-    vColor = color;
-
-    // aAlpha repurposed as per-particle lifetime fraction (0.25=dies fast, 1.0=full life)
-    float localP = clamp(uProgress / max(aAlpha, 0.25), 0.0, 1.0);
-
-    // Size envelope: fast bloom (0→0.1), hold, shrink (0.58→1.0)
-    float szOpen  = smoothstep(0.0, 0.1, localP);
-    float szClose = 1.0 - smoothstep(0.58, 1.0, localP);
-    float szEnv   = min(szOpen, szClose);
-
-    // Twinkle: begins at mid-life, intensifies as stars die — matches real firework glitter
-    float twAmt = smoothstep(0.42, 0.78, localP);
-    float tw    = 1.0 - twAmt * (0.65 + 0.35 * sin(uTime * 26.0 + aPhase * 6.28318 * 11.0));
-    tw = max(0.01, tw);
-
-    vFade = szEnv * tw;
-
-    // Push dead particles off-screen (avoids Windows' 1px min-PointSize clamp)
-    if (vFade < 0.015) {
-      gl_Position = vec4(9999.0, 9999.0, 0.0, 1.0);
-      gl_PointSize = 0.0;
-      return;
-    }
-
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = min(aSize * szEnv * uPixelRatio * (200.0 / -mv.z), 240.0 * uPixelRatio);
-    gl_Position = projectionMatrix * mv;
-  }
-`;
-
 function makePointsMaterial(twinkle) {
   return new THREE.ShaderMaterial({
     vertexColors: true,
@@ -80,25 +52,35 @@ function makePointsMaterial(twinkle) {
       uPixelRatio: { value: 1 },
       uOpacity: { value: 1 },
       uTwinkle: { value: twinkle },
+      uGain: { value: 1 },
     },
     vertexShader: POINT_VERTEX,
     fragmentShader: `
       uniform float uTime;
       uniform float uOpacity;
       uniform float uTwinkle;
+      uniform float uGain;
       varying vec3 vColor;
       varying float vPhase;
       varying float vAlpha;
       void main() {
         float d = length(gl_PointCoord - 0.5);
         float glow = smoothstep(0.5, 0.0, d);
-        float tw = 1.0 - uTwinkle * (0.5 + 0.5 * sin(uTime * 2.2 + vPhase * 6.28318));
-        gl_FragColor = vec4(vColor, glow * glow * tw * vAlpha * uOpacity);
+        // aPhase >= 2 表示彩灯/装饰球:独立的呼吸闪烁 + 更亮的高光核心
+        float lt = step(1.5, vPhase);
+        float ph = vPhase - 2.0 * lt;
+        float tw = 1.0 - uTwinkle * (0.5 + 0.5 * sin(uTime * 2.2 + ph * 6.28318));
+        float lw = 0.55 + 0.45 * sin(uTime * 2.6 + ph * 40.0);
+        tw = mix(tw, lw, lt);
+        float g2 = glow * glow;
+        float core = lt * pow(glow, 7.0) * 1.4;
+        gl_FragColor = vec4(vColor + core * 0.5, (g2 * tw + core * tw) * vAlpha * uOpacity * uGain);
       }
     `,
   });
 }
 
+// 烟花材质:与穿梭模式共用同一套闭式解着色器(fireworkfx.js);uSz 把穿梭的像素尺寸换算到树场景的近距离
 function makeFireworkMaterial() {
   return new THREE.ShaderMaterial({
     vertexColors: true,
@@ -106,31 +88,21 @@ function makeFireworkMaterial() {
     depthWrite: false,
     depthTest: false,
     blending: THREE.AdditiveBlending,
-    uniforms: {
-      uTime:      { value: 0 },
-      uPixelRatio: { value: 1 },
-      uProgress:  { value: 0 },
-    },
-    vertexShader: FIREWORK_VERTEX,
-    // 8-ray sparkle star pattern — matches real firework star shape
-    fragmentShader: `
-      varying vec3 vColor;
-      varying float vFade;
-      void main() {
-        if (vFade < 0.015) discard;
-        vec2 uv = gl_PointCoord - 0.5;
-        float d = length(uv);
-        if (d > 0.5) discard;
-        float core = smoothstep(0.5, 0.0, d);
-        // Axial 4-ray cross
-        float cr4  = max(0.0, 0.17 - min(abs(uv.x), abs(uv.y))) / 0.17 * max(0.0, 0.5 - d) * 2.2;
-        // Diagonal 4-ray cross
-        vec2 d45   = abs(vec2(uv.x + uv.y, uv.x - uv.y)) * 0.7071;
-        float cr4d = max(0.0, 0.17 - min(d45.x, d45.y))  / 0.17 * max(0.0, 0.5 - d) * 2.2;
-        float spark = core * core * 1.2 + cr4 * 0.55 + cr4d * 0.4;
-        gl_FragColor = vec4(vColor, spark * vFade);
-      }
-    `,
+    uniforms: { uTime: { value: 0 }, uPx: { value: 1 }, uOpacity: { value: 1 }, uImm: { value: 0 } },
+    vertexShader: FW_BURST_VERT,
+    fragmentShader: FW_FRAGMENT,
+  });
+}
+
+function makeRocketMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uTime: { value: 0 }, uPx: { value: 1 }, uCnt: { value: FW_ROCKET_K }, uUnit: { value: FW_UNIT }, uOpacity: { value: 1 } },
+    vertexShader: FW_ROCKET_VERT,
+    fragmentShader: FW_ROCKET_FRAGMENT,
   });
 }
 
@@ -260,6 +232,7 @@ export function createTreeScene(canvas, hooks = {}) {
   camera.lookAt(0, 2.3, 0);
   scene.add(camera);
   const fireworks = [];
+  let pxScale = 1, vScale = 1;
 
   // 树绕 y=2 的中心做 3D 翻转,避免树根被甩出画面;树自身的缓慢自转在 group 上
   const pivot = new THREE.Group();
@@ -270,6 +243,8 @@ export function createTreeScene(canvas, hooks = {}) {
   pivot.add(group);
 
   const galaxy = createGalaxy();
+  const fly = createFlythrough(); // 第三个视图"穿梭":独立场景/相机,与 tree/galaxy 淡入淡出
+  let flyMix = 0, flyTarget = 0;
   scene.add(galaxy.root);
 
   // ---------- 树粒子 / 飞散到主星系的目标数据 ----------
@@ -282,6 +257,9 @@ export function createTreeScene(canvas, hooks = {}) {
   const treeAlpha = new Float32Array(N_PARTICLES);
   const galaxyAlpha = new Float32Array(N_PARTICLES);
   const treeAccent = new Uint8Array(N_PARTICLES);
+  const treeLight = new Uint8Array(N_PARTICLES);
+  const pSeed = new Float32Array(N_PARTICLES); // 每粒子随机数:展开时决定飞散距离/螺旋相位
+  for (let i = 0; i < N_PARTICLES; i++) pSeed[i] = Math.random();
 
   // 绿色压低红/蓝分量,叠加混合时保持绿色而不发白
   const cNeedleDark = new THREE.Color("#08772a");
@@ -314,8 +292,10 @@ export function createTreeScene(canvas, hooks = {}) {
   function setTree(i, color, size, alpha) {
     const i3 = i * 3;
     treeCol[i3] = color.r; treeCol[i3 + 1] = color.g; treeCol[i3 + 2] = color.b;
-    treeSize[i] = size;
-    treeAlpha[i] = alpha;
+    // 彩灯/装饰(accent)与树干保持原亮度,针叶按点数压低
+    const k = treeAccent[i] ? 1 : ALPHA_K;
+    treeSize[i] = treeAccent[i] ? size : size * SIZE_K;
+    treeAlpha[i] = alpha * k;
   }
 
   for (let i = 0; i < N_PARTICLES; i++) {
@@ -333,22 +313,25 @@ export function createTreeScene(canvas, hooks = {}) {
       treePos[i3 + 1] = y;
       treePos[i3 + 2] = Math.sin(a) * rad;
       setTree(i, tmp.copy(cTrunk1).lerp(cTrunk2, Math.random()), rand(0.7, 1.1), y > FOLIAGE_BASE ? 0.25 : 0.85);
-    } else if (kind < 0.11) {
+    } else if (kind < 0.09 + 0.035 * LIGHT_FRAC) {
+      // 双螺旋彩灯串:两条反向相位的灯带绕树而上
       treeAccent[i] = 1;
+      treeLight[i] = 1;
       const t = Math.random();
-      const a = t * 14 * Math.PI;
+      const a = t * 14 * Math.PI + (i % 2) * Math.PI;
       const r = (1 - t) * TREE_R * 1.02 + 0.08;
       treePos[i3] = Math.cos(a) * r;
       treePos[i3 + 1] = FOLIAGE_BASE + t * (TREE_H - FOLIAGE_BASE);
       treePos[i3 + 2] = Math.sin(a) * r;
-      setTree(i, pick(LIGHT_COLORS), rand(0.6, 0.95), 0.9);
-    } else if (kind < 0.125) {
+      setTree(i, pick(LIGHT_COLORS), rand(0.75, 1.15), 0.95);
+    } else if (kind < 0.09 + 0.052 * LIGHT_FRAC) {
       treeAccent[i] = 1;
+      treeLight[i] = 1;
       layeredTreePos(i3, 0.05, 1);
-      setTree(i, pick(ORNAMENT_COLORS), rand(0.8, 1.15), 0.95);
+      setTree(i, pick(ORNAMENT_COLORS), rand(1.1, 1.6), 0.95);
     } else {
       const depth = Math.random() < 0.75 ? rand(0.85, 1) : rand(0.3, 0.85);
-      const giftPoint = i % 30 === 0;
+      const giftPoint = i % GIFT_STEP === 0;
       const tLocal = giftPoint ? Math.random() : layeredTreePos(i3, 0, depth);
       if (giftPoint) {
         const y = rand(FOLIAGE_BASE + 0.6, TREE_H * 0.76);
@@ -385,7 +368,7 @@ export function createTreeScene(canvas, hooks = {}) {
   geo.attributes.color.array.set(treeCol);
   geo.attributes.aSize.array.set(treeSize);
   geo.attributes.aAlpha.array.set(treeAlpha);
-  for (let i = 0; i < N_PARTICLES; i++) geo.attributes.aPhase.array[i] = Math.random();
+  for (let i = 0; i < N_PARTICLES; i++) geo.attributes.aPhase.array[i] = Math.random() + (treeLight[i] ? 2 : 0);
   const mat = makePointsMaterial(0.3);
   group.add(new THREE.Points(geo, mat));
 
@@ -478,8 +461,31 @@ export function createTreeScene(canvas, hooks = {}) {
     group.add(sprite);
     return sprite;
   };
+  // 放大时树心爆出的冲击波光环:一圈水平粒子,半径随时间外扩并渐隐
+  const SHOCK_N = 420;
+  const shockGeo = makePointGeometry(SHOCK_N);
+  for (let i = 0; i < SHOCK_N; i++) {
+    const a = (i / SHOCK_N) * Math.PI * 2;
+    shockGeo.attributes.position.array.set([Math.cos(a), 0, Math.sin(a)], i * 3);
+    shockGeo.attributes.color.array.set([1, 0.78 + 0.15 * Math.random(), 0.42 + 0.2 * Math.random()], i * 3);
+    shockGeo.attributes.aSize.array[i] = 0.55 + Math.random() * 0.5;
+    shockGeo.attributes.aPhase.array[i] = Math.random();
+    shockGeo.attributes.aAlpha.array[i] = 0.9;
+  }
+  const shockMat = makePointsMaterial(0);
+  shockMat.uniforms.uOpacity.value = 0;
+  const shock = new THREE.Points(shockGeo, shockMat);
+  shock.position.set(0, 2.4, 0);
+  shock.frustumCulled = false;
+  shock.visible = false;
+  group.add(shock);
+  let shockT = 1; // 0..1 冲击波进度,1=不显示
+  let shockArmed = true; // 张手越过阈值触发一次,收拢到低位后重新待命
+  let starFlash = 0;
   const aura = makeGlow(0x2bd45a, 0, 2.3, 0, 6.5, 6.5);
   const snowFloor = makeGlow(0xbfe4ff, 0, 0.35, 0, 7, 1.5);
+  const warmFloor = makeGlow(0xffb85a, 0, 0.3, 0, 4.2, 0.9);
+  const warmAura = makeGlow(0xffc86a, 0, 3.6, 0, 3.4, 3.4);
 
 
   const snowGeo = makePointGeometry(N_SNOW);
@@ -505,6 +511,7 @@ export function createTreeScene(canvas, hooks = {}) {
   // ---------- 状态 ----------
   let u = 1; // 1=圣诞树 0=银河
   let uTarget = 1;
+  let lastWallT = performance.now();
   let timeSec = 0;
   let treeSpin = 0;
   let explosion = 0;
@@ -536,101 +543,95 @@ export function createTreeScene(canvas, hooks = {}) {
     explosionTarget = value;
   }
 
-  // 烟花主题配色方案:每次随机一个主题
-  const FW_THEMES = [
-    ["#ffe94d", "#ffb300", "#fff5a0", "#ffcc00"],   // 金色
-    ["#ff5577", "#ff99bb", "#ff2255", "#ffddee"],   // 玫瑰
-    ["#44eeff", "#00bbdd", "#aaf8ff", "#0088cc"],   // 冰蓝
-    ["#cc55ff", "#ee88ff", "#ff33dd", "#ddaaff"],   // 紫粉
-    ["#55ff99", "#00dd66", "#aaffcc", "#00ffaa"],   // 翠绿
-    ["#ff8800", "#ffcc44", "#ff5500", "#ffdd99"],   // 橙焰
-    ["#ffffff", "#ddeeff", "#aaccff", "#ffeecc"],   // 银白
-  ];
+  const EMBER = new THREE.Color(FW_EMBER);
+  const GOLD = new THREE.Color(FW_GOLD);
+  const WHITE = new THREE.Color("#ffffff");
+  const FW_RISE_T = 1.15; // 火箭升空时长(爆炸在此之后)
+  const FW_THEMES_C = FW_THEMES.map((pal) => pal.map((c) => new THREE.Color(c)));
 
+  // 与穿梭模式 writeFirework/spawnRocket 同一套:粒子由 fwGenBurst 生成,位置/大小/颜色/闪烁全部在 GPU 按 uTime 闭式求解
   function launchFirework() {
-    if (uTarget !== 1 || fireworks.length >= 6) return;
-    const count = 340;
-    const geometry = makePointGeometry(count);
-    const positions = geometry.attributes.position.array;
-    const colors = geometry.attributes.color.array;
-    const sizes = geometry.attributes.aSize.array;
-    const alpha = geometry.attributes.aAlpha.array;
-    const velocity = new Float32Array(count * 3);
-    const phases = geometry.attributes.aPhase.array;
+    if (uTarget !== 1 || fireworks.length >= FW_MAX) return;
+    const shape = pick(FW_SHAPES);
+    const { drag, gravity, duration } = FW_PARAMS[shape];
+    const palette = pick(FW_THEMES_C);
+    const accent = pick(palette);
+    const core = accent.clone().lerp(WHITE, 0.35);
+    const recs = fwGenBurst({ shape, palette, accent, core, white: WHITE, gold: GOLD, ember: EMBER, per: FW_PER, pick, rand });
+    const n = recs.length;
+    const S = rand(1.0, 1.35); // 爆炸半径系数:牡丹外层约 1.15*S 树单位 -> 直径 2.3~3.1 = 树高的 0.5~0.68
+    const geometry = new THREE.BufferGeometry();
+    const P3 = new Float32Array(n * 3), C3 = new Float32Array(n * 3), C23 = new Float32Array(n * 3), D3 = new Float32Array(n * 3);
+    const A4 = new Float32Array(n * 4), B2 = new Float32Array(n * 2);
 
-    const theme = FW_THEMES[Math.floor(Math.random() * FW_THEMES.length)];
-    const palette = theme.map((c) => new THREE.Color(c));
-    const white = new THREE.Color("#ffffff");
-
-    // 靠近镜头,粒子显示更大;高度偏上方
     const depth = 3.5;
     const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth;
-    const cx = rand(-0.55, 0.55) * halfHeight * camera.aspect;
-    const cy = rand(0.48, 0.88) * halfHeight;   // 画面上半部分
+    // 避开树身:树边缘在该深度平面的归一化横坐标
+    const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const treeEdge = Math.min(0.8, (FIT_R + 0.3) / (CAM_DIST * tanH * camera.aspect));
+    const side = Math.random() < 0.5 ? -1 : 1;
+    let nx, ny;
+    if (Math.random() < 0.25) { nx = side * rand(treeEdge * 0.6, treeEdge + 0.1); ny = rand(0.72, 0.85); } // 树斜上方(树顶两侧)
+    else { nx = side * rand(Math.min(0.62, treeEdge + 0.15), Math.min(0.74, treeEdge + 0.28)); ny = rand(0.1, 0.65); }
+    const cx = nx * halfHeight * camera.aspect;
+    const cy = ny * halfHeight;
     const center = [cx, cy, -depth];
+    const start = [cx * 0.6 + rand(-0.2, 0.2), -halfHeight * 0.95, -depth]; // 从画面下方升空
 
-    for (let index = 0; index < count; index++) {
-      const offset = index * 3;
-      phases[index] = Math.random();
-
-      // 前 10 个粒子是明亮的核心闪光粒子(速度极慢,超大)
-      if (index < 10) {
-        velocity[offset] = rand(-0.1, 0.1);
-        velocity[offset + 1] = rand(-0.1, 0.1);
-        velocity[offset + 2] = 0;
-        positions.set(center, offset);
-        colors.set([white.r, white.g, white.b], offset);
-        sizes[index] = rand(1.0, 1.8);
-        alpha[index] = 1;
-        continue;
-      }
-
-      // 其余粒子:球形爆炸,带轻微上扬
-      const angle = rand(0, Math.PI * 2);
-      const cosTheta = rand(-1, 1);
-      const sinTheta = Math.sqrt(Math.max(0, 1 - cosTheta * cosTheta));
-
-      // 分层速度:快粒子拉出长弧,慢粒子近处密集
-      const speedBand = Math.random();
-      const speed = speedBand < 0.3
-        ? rand(0.4, 1.2)   // 慢:核心密集火花
-        : speedBand < 0.8
-          ? rand(1.5, 3.2)  // 中:主弧线
-          : rand(3.0, 4.8); // 快:长拖尾
-
-      velocity[offset]     = Math.cos(angle) * sinTheta * speed;
-      velocity[offset + 1] = cosTheta * speed + rand(0.1, 0.4); // 轻微上扬
-      velocity[offset + 2] = Math.sin(angle) * sinTheta * speed * 0.25;
-
-      positions.set(center, offset);
-
-      // 颜色:70% 主题色,15% 白色闪光,15% 第二主题色
-      const rnd = Math.random();
-      const color = rnd < 0.15 ? white : pick(palette);
-      colors.set([color.r, color.g, color.b], offset);
-
-      // 粒子大小分布:大中小混合,快粒子更细(拖尾感)
-      sizes[index] = speed > 3.0
-        ? rand(0.1, 0.22)   // 快速细长粒子
-        : rand(0.28, 0.65); // 主体大粒子
-      alpha[index] = 1;
+    for (let i = 0; i < n; i++) {
+      const r = recs[i];
+      const kv = FW_KV * S;
+      P3[i * 3] = center[0]; P3[i * 3 + 1] = center[1]; P3[i * 3 + 2] = center[2];
+      C3[i * 3] = r.c1.r; C3[i * 3 + 1] = r.c1.g; C3[i * 3 + 2] = r.c1.b;
+      C23[i * 3] = r.c2.r; C23[i * 3 + 1] = r.c2.g; C23[i * 3 + 2] = r.c2.b;
+      D3[i * 3] = r.vx * kv; D3[i * 3 + 1] = r.vy * kv; D3[i * 3 + 2] = r.vz * kv;
+      A4[i * 4] = r.lag;
+      A4[i * 4 + 1] = Math.max(0.1, duration * r.life - r.lag);
+      A4[i * 4 + 2] = drag;
+      A4[i * 4 + 3] = r.size * 0.55 * r.tsz * 0.98 * FW_UNIT * S; // 与穿梭同一公式,按距离比折算
+      B2[i * 2] = r.ph;
+      B2[i * 2 + 1] = gravity * S;
     }
-
+    for (const [k, arr, sz] of [["position", P3, 3], ["color", C3, 3], ["aColor2", C23, 3], ["aDir", D3, 3], ["aA", A4, 4], ["aB", B2, 2]]) {
+      geometry.setAttribute(k, new THREE.BufferAttribute(arr, sz));
+    }
     const material = makeFireworkMaterial();
-    material.depthTest = false;
-    material.uniforms.uPixelRatio.value = renderer.getPixelRatio();
+    material.uniforms.uPx.value = pxScale;
+    material.uniforms.uTime.value = -1;
     const points = new THREE.Points(geometry, material);
     points.frustumCulled = false;
     points.renderOrder = 20;
     camera.add(points);
-    fireworks.push({ points, velocity, age: 0, duration: 3.8 });
+
+    // 升空火箭:ROCK_K 个尾焰点,位置由着色器闭式求解(先快后慢,带摆动)
+    const K = FW_ROCKET_K;
+    const rGeo = new THREE.BufferGeometry();
+    const rPos = new Float32Array(K * 3), rEnd = new Float32Array(K * 3), rR = new Float32Array(K * 4);
+    const seed = Math.random();
+    for (let j = 0; j < K; j++) {
+      rPos.set(start, j * 3); rEnd.set(center, j * 3);
+      rR[j * 4] = 0; rR[j * 4 + 1] = FW_RISE_T; rR[j * 4 + 2] = j; rR[j * 4 + 3] = seed;
+    }
+    rGeo.setAttribute("position", new THREE.BufferAttribute(rPos, 3));
+    rGeo.setAttribute("aEnd", new THREE.BufferAttribute(rEnd, 3));
+    rGeo.setAttribute("aR", new THREE.BufferAttribute(rR, 4));
+    const rMat = makeRocketMaterial();
+    rMat.uniforms.uPx.value = pxScale;
+    const rocket = new THREE.Points(rGeo, rMat);
+    rocket.frustumCulled = false;
+    rocket.renderOrder = 20;
+    camera.add(rocket);
+
+    fireworks.push({ points, rocket, age: 0, duration: duration + FW_RISE_T + 0.4 });
   }
 
   function removeFirework(index) {
     const firework = fireworks[index];
-    camera.remove(firework.points);
-    firework.points.geometry.dispose();
-    firework.points.material.dispose();
+    for (const p of [firework.points, firework.rocket]) {
+      camera.remove(p);
+      p.geometry.dispose();
+      p.material.dispose();
+    }
     fireworks.splice(index, 1);
   }
 
@@ -657,33 +658,29 @@ export function createTreeScene(canvas, hooks = {}) {
   function update(dt) {
     timeSec += dt;
     for (let index = fireworks.length - 1; index >= 0; index--) {
-      const firework = fireworks[index];
-      firework.age += dt;
-      const dur = firework.duration ?? 3.8;
-      if (firework.age >= dur) {
+      const fw = fireworks[index];
+      fw.age += dt;
+      if (fw.age >= fw.duration) {
         removeFirework(index);
         continue;
       }
-      const t = firework.age / dur; // 0→1
-      const positions = firework.points.geometry.attributes.position;
-      // 空气阻力:速度随时间衰减
-      const drag = Math.exp(-dt * 1.1);
-      for (let offset = 0; offset < positions.array.length; offset += 3) {
-        firework.velocity[offset]     *= drag;
-        firework.velocity[offset + 2] *= drag;
-        firework.velocity[offset + 1] = firework.velocity[offset + 1] * drag - 1.2 * dt;
-        positions.array[offset]     += firework.velocity[offset] * dt;
-        positions.array[offset + 1] += firework.velocity[offset + 1] * dt;
-        positions.array[offset + 2] += firework.velocity[offset + 2] * dt;
-      }
-      positions.needsUpdate = true;
-      // 淡出曲线:前 15% 保持全亮,之后平滑衰减到 0
-      const fadeIn = Math.min(1, t / 0.15);
-      const fadeOut = t < 0.15 ? 1.0 : Math.max(0, 1 - (t - 0.15) / 0.85);
-      firework.points.material.uniforms.uOpacity.value = fadeIn * fadeOut * fadeOut;
-      firework.points.material.uniforms.uTime.value = timeSec;
+      // 闭式解:爆炸粒子 uTime=age-升空时长(<0 时全部隐藏),火箭 uTime=age
+      fw.points.material.uniforms.uTime.value = fw.age - FW_RISE_T;
+      fw.rocket.material.uniforms.uTime.value = fw.age;
+      if (fw.age > FW_RISE_T + 0.4) fw.rocket.visible = false;
     }
-    u += (uTarget - u) * Math.min(1, dt * 2.2);
+    // 模式切换(树↔银河↔穿梭)按真实时间推进:dt 被 main.js 限制在 0.05s,低帧率下按 dt 淡出会被拖长数倍,
+    // 上一个画面的图层会残留很久。接近目标时直接吸附,保证到时间就彻底切干净。
+    const nowW = performance.now();
+    const dtw = Math.min(0.25, Math.max(0, (nowW - lastWallT) / 1000));
+    lastWallT = nowW;
+    const kMix = Math.min(1, dtw * 4.0); // 约 1 秒内到 98%
+    u += (uTarget - u) * kMix;
+    if (Math.abs(uTarget - u) < 0.012) u = uTarget;
+    flyMix += (flyTarget - flyMix) * kMix;
+    if (Math.abs(flyTarget - flyMix) < 0.012) flyMix = flyTarget;
+    const vis = 1 - flyMix; // 穿梭模式下树/银河淡出
+    const treeLive = flyMix < 0.999;
     explosion += (explosionTarget - explosion) * Math.min(1, dt * 12);
 
     const ease = 1 - Math.exp(-dt * 10);
@@ -701,8 +698,15 @@ export function createTreeScene(canvas, hooks = {}) {
     const alpha = geo.attributes.aAlpha.array;
     const k = Math.min(1, dt * 7);
     const morph = u * u * (3 - 2 * u);
-    group.scale.setScalar(1 + explosion * morph * 0.08);
-    for (let p = 0; p < N_PARTICLES; p++) {
+    const eM = explosion * morph;
+    group.scale.setScalar(1 + eM * 0.1);
+    // 冲击波/星爆触发:张手越过 0.4 触发一次,回落到 0.12 以下重新待命
+    if (shockArmed && explosionTarget > 0.4) { shockArmed = false; shockT = 0; starFlash = 1; }
+    else if (!shockArmed && explosionTarget < 0.12) shockArmed = true;
+    starFlash = Math.max(0, starFlash - dt * 1.6);
+    if (shockT < 1) shockT = Math.min(1, shockT + dt / 1.1);
+    const exploding = eM > 0.003 || Math.abs(explosionTarget - explosion) > 0.003;
+    if (treeLive) for (let p = 0; p < N_PARTICLES; p++) {
       const i3 = p * 3;
       const tx = galaxyPos[i3] + (treePos[i3] - galaxyPos[i3]) * morph;
       const ty = galaxyPos[i3 + 1] + (treePos[i3 + 1] - galaxyPos[i3 + 1]) * morph;
@@ -713,38 +717,77 @@ export function createTreeScene(canvas, hooks = {}) {
       const flowY = ((ty - 2) / radial) * pulse * (1 - morph) * 0.7;
       const flowZ = (tz / radial) * pulse * (1 - morph) * 0.9;
       const accent = treeAccent[p] * morph;
-      // 彩色装饰点按手掌张开程度持续向外炸开
-      const burst = accent * explosion * 4.5;
-      const burstX = tx / radial * burst;
-      const burstY = (ty - 2) / radial * burst;
-      const burstZ = tz / radial * burst;
-      const particleEase = accent ? Math.min(1, dt * 14) : k;
-      pos[i3] += (tx + flowX + burstX - pos[i3]) * particleEase;
-      pos[i3 + 1] += (ty + flowY + burstY - pos[i3 + 1]) * particleEase;
-      pos[i3 + 2] += (tz + flowZ + burstZ - pos[i3 + 2]) * particleEase;
+      let ox = 0, oy = 0, oz = 0, sizeK = 1, alphaK = 1, particleEase = accent ? Math.min(1, dt * 14) : k;
+      if (exploding) {
+        const sd = pSeed[p];
+        const hn = Math.min(1, Math.max(0, ty / TREE_H));
+        const rad = Math.hypot(tx, tz) || 1e-3;
+        if (accent) {
+          // 彩灯/装饰球:绕树螺旋甩出,压扁成多层光环(半径 3~7),随即缓动跟随
+          const R = 2.4 + sd * 3.6 + hn * 0.6;
+          const ang = eM * (2.2 + sd * 1.6);
+          const c = Math.cos(ang), sn = Math.sin(ang);
+          const ux = tx / rad, uz = tz / rad;
+          const rx = ux * c - uz * sn, rz = ux * sn + uz * c;
+          ox = rx * R * explosion + (rx - ux) * rad;
+          oz = rz * R * explosion + (rz - uz) * rad;
+          oy = -(ty - 2.4) * 0.55 * explosion + (sd - 0.5) * 1.1 * explosion;
+          sizeK = 1 + explosion * 0.35;
+          alphaK = 1 - explosion * 0.4;
+          particleEase = Math.min(1, dt * (5 + sd * 6));
+        } else {
+          // 树冠针叶:只做微微绽放,偏移与离树干距离成比例且上限小,锥形外轮廓保持
+          const rel = Math.min(1, rad / TREE_R);
+          const ang = eM * (0.12 + 0.18 * hn + sd * 0.06);
+          const c = Math.cos(ang), sn = Math.sin(ang);
+          const gx = tx * c - tz * sn, gz = tx * sn + tz * c;
+          const push = 1 + eM * rel * (0.06 + 0.06 * sd);
+          ox = gx * push - tx; oz = gz * push - tz;
+          oy = (sd - 0.5) * eM * 0.12 * rel;
+          particleEase = k * (1 - 0.6 * Math.min(1, eM * 2) * (0.5 + 0.5 * sd));
+          sizeK = 1 + eM * 0.12;
+          alphaK = 1 - eM * 0.15;
+        }
+      }
+      pos[i3] += (tx + flowX + ox - pos[i3]) * particleEase;
+      pos[i3 + 1] += (ty + flowY + oy - pos[i3 + 1]) * particleEase;
+      pos[i3 + 2] += (tz + flowZ + oz - pos[i3 + 2]) * particleEase;
       col[i3] = galaxyCol[i3] + (treeCol[i3] - galaxyCol[i3]) * u;
       col[i3 + 1] = galaxyCol[i3 + 1] + (treeCol[i3 + 1] - galaxyCol[i3 + 1]) * u;
       col[i3 + 2] = galaxyCol[i3 + 2] + (treeCol[i3 + 2] - galaxyCol[i3 + 2]) * u;
-      size[p] = galaxySize[p] + (treeSize[p] - galaxySize[p]) * u;
-      size[p] *= 1 + accent * explosion * 3.2;
-      alpha[p] = galaxyAlpha[p] + (treeAlpha[p] - galaxyAlpha[p]) * u;
+      size[p] = (galaxySize[p] + (treeSize[p] - galaxySize[p]) * u) * sizeK;
+      alpha[p] = (galaxyAlpha[p] + (treeAlpha[p] - galaxyAlpha[p]) * u) * alphaK;
     }
-    geo.attributes.position.needsUpdate = true;
-    geo.attributes.color.needsUpdate = true;
-    geo.attributes.aSize.needsUpdate = true;
-    geo.attributes.aAlpha.needsUpdate = true;
+    if (treeLive) {
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.color.needsUpdate = true;
+      geo.attributes.aSize.needsUpdate = true;
+      geo.attributes.aAlpha.needsUpdate = true;
+    }
+    mat.uniforms.uOpacity.value = vis;
+    starMat.uniforms.uOpacity.value = vis;
 
-    const treeVisible = THREE.MathUtils.smoothstep(u, 0.3, 1);
+    const treeVisible = THREE.MathUtils.smoothstep(u, 0.3, 1) * vis;
 
     star.visible = treeVisible > 0.01;
     star.rotation.z = Math.sin(timeSec * 0.8) * 0.18;
     star.rotation.y = -group.rotation.y;
-    star.scale.setScalar(treeVisible * 0.72 * (1 + 0.04 * Math.sin(timeSec * 3)));
-    glow.material.opacity = 0.55 * treeVisible * (0.85 + 0.15 * Math.sin(timeSec * 2.5));
+    star.scale.setScalar(treeVisible * 0.72 * (1 + 0.04 * Math.sin(timeSec * 3) + eM * 0.35 + starFlash * 0.6));
+    glow.material.opacity = Math.min(0.95, (0.55 + eM * 0.2 + starFlash * 0.4) * treeVisible * (0.85 + 0.15 * Math.sin(timeSec * 2.5)));
+    glow.scale.setScalar(1 + eM * 0.8 + starFlash * 2.2);
     glow.material.rotation += dt * 0.15;
     aura.material.opacity = 0.14 * treeVisible;
     snowFloor.material.opacity = 0.22 * treeVisible;
+    warmFloor.material.opacity = (0.16 + 0.04 * Math.sin(timeSec * 1.7)) * treeVisible;
+    warmAura.material.opacity = (0.05 + 0.02 * Math.sin(timeSec * 2.1)) * treeVisible;
 
+    // 冲击波光环:半径外扩、先亮后淡;树随 group 自转,光环水平对称不受影响
+    shock.visible = shockT < 1 && treeVisible > 0.01;
+    if (shock.visible) {
+      const e = 1 - (1 - shockT) ** 3;
+      shock.scale.setScalar(0.4 + e * 7.5);
+      shockMat.uniforms.uOpacity.value = (1 - shockT) ** 1.5 * 0.9 * treeVisible * ALPHA_K ** 0.3;
+    }
     snowMat.uniforms.uOpacity.value = 0.7 * treeVisible;
     const snowPhase = snowGeo.attributes.aPhase.array;
     for (let i = 0; i < N_SNOW; i++) {
@@ -758,19 +801,31 @@ export function createTreeScene(canvas, hooks = {}) {
     const g = 1 - u;
     camera.position.set(
       Math.sin(timeSec * 0.05) * 2.0 * g,
-      2.2 + Math.sin(timeSec * 0.037) * 0.8 * g,
-      8.2 - 1.0 * g + Math.sin(timeSec * 0.021) * 2.0 * g
+      2.2 + Math.sin(timeSec * 0.037) * 0.8 * g + eM * 0.6,
+      8.2 - 1.0 * g + Math.sin(timeSec * 0.021) * 2.0 * g - eM * 0.25
     );
     camera.lookAt(0, 2.3, -6 * g);
     galaxy.setView(shown.q);
     galaxy.setExplosion(explosion);
-    galaxy.update(dt, g);
+    galaxy.update(dt, g * vis);
   }
 
   function render(dt) {
     update(dt);
-    for (const m of [mat, snowMat, starMat]) m.uniforms.uTime.value = timeSec;
-    renderer.render(scene, camera);
+    for (const m of [mat, snowMat, starMat, shockMat]) m.uniforms.uTime.value = timeSec;
+    const showFly = flyMix > 0.002;
+    if (!showFly) {
+      renderer.render(scene, camera);
+      return;
+    }
+    // 穿梭视图叠加渲染:主场景(淡出中)+ 穿梭场景(淡入中)
+    fly.setOpacity(flyMix);
+    fly.update(dt);
+    renderer.autoClear = false;
+    renderer.clear();
+    if (flyMix < 0.998) renderer.render(scene, camera);
+    renderer.render(fly.scene, fly.camera);
+    renderer.autoClear = true;
   }
 
   // 自适应取景:根据屏幕宽高比调整视场角,保证整棵树(含树顶星)始终完整可见
@@ -778,6 +833,9 @@ export function createTreeScene(canvas, hooks = {}) {
   const FIT_R = 2.15;
   const CAM_DIST = 8.2;
   function resize(w, h) {
+    // 小视口:按高度缩小粒子像素尺寸并降低叠加亮度,避免加法混合糊成一团
+    const vs = Math.max(0.45, Math.min(1, h / 720));
+    vScale = vs;
     const pr = Math.min(window.devicePixelRatio || 1, 1.5);
     renderer.setPixelRatio(pr);
     renderer.setSize(w, h, false);
@@ -787,8 +845,13 @@ export function createTreeScene(canvas, hooks = {}) {
     camera.fov = Math.max(26, Math.min(85, Math.max(fovV, fovH)));
     camera.aspect = a;
     camera.updateProjectionMatrix();
-    for (const m of [mat, snowMat]) m.uniforms.uPixelRatio.value = pr;
-    galaxy.setPixelRatio(pr);
+    pxScale = pr * vs;
+    for (const f of fireworks) { f.points.material.uniforms.uPx.value = pxScale; f.rocket.material.uniforms.uPx.value = pxScale; }
+    for (const m of [mat, snowMat, shockMat]) m.uniforms.uPixelRatio.value = pxScale;
+    mat.uniforms.uGain.value = 0.55 + 0.45 * vs * vs;
+    shockMat.uniforms.uGain.value = mat.uniforms.uGain.value;
+    galaxy.setPixelRatio(pxScale);
+    fly.resize(a, pxScale, vs);
   }
 
   return {
@@ -798,10 +861,15 @@ export function createTreeScene(canvas, hooks = {}) {
     resetView,
     setExplosion,
     launchFirework,
+    setFlySpeed: (x) => fly.setSpeed(x),
+    nextFlyCamera: () => fly.nextCamera(),
+    getFlyState: () => fly.getState(),
+    setFlyBurstHandler: (fn) => fly.setBurstHandler(fn),
     setMode: (m) => {
       const nextTarget = m === "tree" ? 1 : 0;
       if (nextTarget !== uTarget) resetView();
       uTarget = nextTarget;
+      flyTarget = m === "fly" ? 1 : 0;
       if (nextTarget === 0) {
         while (fireworks.length) removeFirework(fireworks.length - 1);
       }

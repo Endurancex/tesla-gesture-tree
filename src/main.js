@@ -2,8 +2,10 @@
 import { createTreeScene } from "./tree.js";
 import { createAudio } from "./audio.js";
 import { createViewControl } from "./control.js";
+import { gestureFeatures, GESTURE_TUNING } from "./gesture.js";
 import { startCamera, cameraErrorMessage } from "./camera.js";
-import { initHands, handsReady, detectHands, classifyGesture } from "./hands.js";
+import { cycleMode } from "./modes.js";
+import { initHands, handsReady, detectHands } from "./hands.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("scene");
@@ -13,18 +15,69 @@ const gestureEl = $("gesture");
 const fpsEl = $("fps");
 
 const audio = createAudio();
+let curMode = "tree";
+let gestureSpeed = 1; // 手势给出的穿梭速度
+let demoClock = 0;
+const flyPill = $("fly-speed");
+const fwBtn = $("btn-firework");
+
+const GUIDE = {
+  tree: [
+    ["✊", "握拳", "还原"],
+    ["🖐", "张手", "爆炸放大"],
+    ["🤏", "捏住移动", "3D 旋转"],
+    ["☝️", "竖起食指", "持续放烟花"],
+    ["👋", "左右挥动", "切换 树/银河/穿梭"],
+    ["🤚", "未检测到", "自动演示"],
+  ],
+  fly: [
+    ["🖐", "张手", "加速"],
+    ["✊", "握拳", "慢动作"],
+    ["🤏", "捏合", "切换视角"],
+    ["👋", "左右挥动", "切换模式"],
+    ["🤚", "未检测到", "自动演示"],
+  ],
+};
+GUIDE.galaxy = GUIDE.tree;
+
+function applyModeUI(mode) {
+  document.body.dataset.mode = mode;
+  window.dispatchEvent(new CustomEvent("modechange", { detail: mode }));
+  const ul = document.querySelector("#gesture-guide ul");
+  if (ul) {
+    ul.textContent = "";
+    for (const [ic, b, small] of GUIDE[mode] ?? GUIDE.tree) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span class="ic">${ic}</span><span><b>${b}</b><small>${small}</small></span>`;
+      ul.appendChild(li);
+    }
+  }
+  fwBtn.textContent = mode === "fly" ? "🎥 视角" : "🎆 烟花";
+  fwBtn.disabled = mode === "galaxy";
+  flyPill.hidden = mode !== "fly";
+  gestureSpeed = 1;
+}
+
 const scene = createTreeScene(canvas, {
   onMode: (mode) => {
+    curMode = mode;
     audio.setMode(mode);
-    $("btn-firework").disabled = mode !== "tree";
+    applyModeUI(mode);
   },
 });
+applyModeUI("tree");
 // 浏览器要求用户操作后才能出声,之后手势触发的音效正常播放
 document.addEventListener("pointerdown", audio.unlock);
 document.addEventListener("keydown", audio.unlock);
 
 let stream = null;
+let lastActionMode = null; // 手势音效只在状态切换瞬间触发一次
 let autoDemo = true; // 无摄像头时的自动演示
+// 调试:网址加 ?debug=1,手势胶囊多一行实时识别数值(用来排查"某个手势识别不出来")
+const DEBUG_GESTURE = new URLSearchParams(location.search).has("debug");
+if (DEBUG_GESTURE) $("gesture").style.whiteSpace = "pre-line";
+const FW_REPEAT_MS = 420; // 保持食指时烟花发射间隔(毫秒)
+let nextFwAt = 0;
 let detectionFailed = false;
 let lastVideoTime = -1;
 const viewControl = createViewControl();
@@ -37,9 +90,37 @@ const GESTURE_TEXT = {
   fist: "✊ 握拳 → 还原",
   palm: "🖐 张手 → 爆炸放大",
   rotate: "🤏 捏住移动 → 3D 旋转",
-  point: "☝️ 竖起食指 → 圣诞树烟花",
+  point: "☝️ 竖起食指 → 持续放烟花",
   none: "🤚 未检测到手",
 };
+const FLY_TEXT = {
+  palm: "🖐 张手 → 加速",
+  fist: "✊ 握拳 → 慢动作",
+  pinch: "🤏 捏合 → 切换视角",
+  point: "☝️ 食指(穿梭模式无效)",
+};
+
+// 对渲染侧新接口做防御:方法不存在时静默忽略
+const flyCall = (name, ...args) => (typeof scene[name] === "function" ? scene[name](...args) : undefined);
+// 声画同步:穿梭模式里每个烟花起爆时,渲染侧通知音频播放对应爆炸声(含距离与左右声像)
+flyCall("setFlyBurstHandler", (b) => audio.flyBurst?.(b));
+function nextCamera() {
+  flyCall("nextFlyCamera");
+  updateFlyPill(true);
+}
+const fmtSpeed = (v) => `${v < 0.8 ? "🐢" : "⚡"} ${v.toFixed(v < 1 ? 2 : 1)}×`;
+let pillT = 0;
+function updateFlyPill(force = false) {
+  if (curMode !== "fly" || (!force && nowMs() - pillT < 150)) return;
+  pillT = nowMs();
+  const st = typeof scene.getFlyState === "function" ? scene.getFlyState() : null;
+  const v = st && Number.isFinite(st.speed) ? st.speed : 1;
+  flyPill.textContent = fmtSpeed(v) + (st?.cameraName ? ` · ${st.cameraName}` : "");
+  flyPill.title = "穿梭速度 / 当前视角";
+}
+function nowMs() {
+  return performance.now();
+}
 
 function setStatus(text, ok = true) {
   statusEl.textContent = text;
@@ -49,6 +130,25 @@ function setStatus(text, ok = true) {
 
 // 页面加载后立即后台预加载手势模型(几 MB,先下载好)
 initHands().catch(() => setStatus("手势模型加载失败(网络不可达?)", false));
+
+// 摄像头按钮是开关:未开启显示「启动摄像头」,开启后显示「关闭摄像头」,再点即关闭并回到演示模式
+function setCamBtn(on) {
+  const b = $("btn-camera");
+  b.textContent = on ? "📷 关闭摄像头" : "📷 启动摄像头";
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+}
+function disableCamera() {
+  const s = stream;
+  stream = null; // 先置空:onEnded 回调与帧循环据此判断,不会把主动关闭当成"断开"
+  video.srcObject = null;
+  s?.getTracks().forEach((t) => t.stop());
+  autoDemo = true;
+  viewControl.reset?.();
+  scene.setExplosion(0);
+  gestureEl.textContent = GESTURE_TEXT.none;
+  setCamBtn(false);
+  setStatus("摄像头已关闭 → 自动演示中");
+}
 
 async function enableCamera() {
   const btn = $("btn-camera");
@@ -71,6 +171,7 @@ async function enableCamera() {
     stream = null;
     video.srcObject = null;
     autoDemo = true;
+    setCamBtn(false);
     setStatus("摄像头已断开(可能已挂挡或权限被收回)→ 演示模式", false);
   });
   video.srcObject = stream;
@@ -85,6 +186,7 @@ async function enableCamera() {
     btn.disabled = false;
     return;
   }
+  setCamBtn(true); // 摄像头已在运行:按钮变为「关闭摄像头」(模型加载期间按钮禁用,避免中途关闭)
   // 第二步:手势模型
   try {
     if (!handsReady()) {
@@ -139,11 +241,34 @@ function frame(now) {
       }
       // 只锁定第一只进入画面的手;后续第二只手被忽略
       const aspect = video.videoWidth / video.videoHeight || 4 / 3;
-      const gestures = marks.map((hand) => classifyGesture(hand, aspect));
-      const action = viewControl.update(marks, gestures, now);
+      // 分类(带迟滞)与多帧防抖都在 viewControl 内完成
+      const action = viewControl.update(marks, null, now, aspect, curMode);
 
+      if (curMode === "fly") {
+        if (typeof action.flySpeed === "number") gestureSpeed = action.flySpeed;
+        if (action.flyCamera) nextCamera();
+        if (action.swipe) scene.setMode(cycleMode(curMode, action.swipe));
+        gestureEl.textContent =
+          marks.length === 0
+            ? GESTURE_TEXT.none
+            : (FLY_TEXT[action.gesture] ?? "👋 检测到手,但没匹配上手势") + `  · ${marks.length} 只手`;
+      } else {
       if (action.rotate) scene.rotateBy(action.rotate.yaw, action.rotate.pitch);
-      if (action.firework) scene.launchFirework();
+      // 食指被稳定识别后保持着就持续放烟花(control 只给首发信号,后续按固定间隔重复);
+      // 丢帧保持期(held)不继续放,放下食指立刻停
+      if (action.kind === "point" && !action.held) {
+        if (action.firework || now >= nextFwAt) {
+          scene.launchFirework();
+          audio.firework();
+          nextFwAt = now + FW_REPEAT_MS;
+        }
+      } else {
+        nextFwAt = 0;
+      }
+      if (action.mode !== lastActionMode) {
+        if (action.mode === "explode" || action.mode === "restore") audio.gesture(action.mode);
+        lastActionMode = action.mode;
+      }
       if (action.mode === "explode") {
         scene.setExplosion(action.strength ?? 1);
       } else if (action.mode === "restore") {
@@ -152,8 +277,7 @@ function frame(now) {
       } else {
         scene.setExplosion(0);
       }
-      if (action.swipe === "left") scene.setMode("tree");
-      if (action.swipe === "right") scene.setMode("galaxy");
+      if (action.swipe) scene.setMode(cycleMode(curMode, action.swipe));
 
       const parts = [];
       if (action.kind && GESTURE_TEXT[action.kind]) parts.push(GESTURE_TEXT[action.kind]);
@@ -164,6 +288,19 @@ function frame(now) {
           : parts.length === 0
             ? "👋 检测到手,但没匹配上手势(试试更夸张的握拳/张手)"
             : `${parts.join("  ＋  ")}  · ${marks.length} 只手`;
+      }
+      if (DEBUG_GESTURE && marks[0]) {
+        const f = gestureFeatures(marks[0], aspect);
+        if (f) {
+          const ok = (b) => (b ? "✓" : "✗");
+          const T = GESTURE_TUNING;
+          gestureEl.textContent +=
+            `\n原始:${f.raw} 稳定:${action.kind ?? "-"}` +
+            `\n食指伸直 ${f.index.toFixed(2)} ${ok(f.point.index)}(需>${T.pointIndex})` +
+            `\n中/无/小 ${f.middle.toFixed(2)}/${f.ring.toFixed(2)}/${f.pinky.toFixed(2)} ${ok(f.point.others)}(需都<${T.pointOthers})` +
+            `\n指尖距掌心 ${f.reach.toFixed(2)} ${ok(f.point.reach)}(需>${T.pointReach})  拇食间距 ${f.gap.toFixed(2)} ${ok(f.point.gap)}(需>0.35)`;
+        }
+      }
     }
   }
 
@@ -172,8 +309,22 @@ function frame(now) {
     demoTimer += dt;
     if (demoTimer > 7) {
       demoTimer = 0;
-      scene.setMode(Math.random() < 0.55 ? "tree" : "galaxy");
+      const others = ["tree", "galaxy", "fly"].filter((m) => m !== curMode);
+      scene.setMode(others[Math.floor(Math.random() * others.length)]);
     }
+  }
+
+  // ---- 穿梭速度:手势 > 演示自动变速 ----
+  if (curMode === "fly") {
+    demoClock += dt;
+    let v = gestureSpeed;
+    if (autoDemo && !stream) {
+      const w = Math.sin(demoClock / 4);
+      v = w >= 0 ? 1 + 1.2 * w : 1 + 0.8 * w; // 0.2 ~ 2.2 缓慢往复
+    }
+    flyCall("setFlySpeed", v);
+    audio.setSpeed?.(v);
+    updateFlyPill();
   }
 
   scene.render(dt);
@@ -189,7 +340,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-$("btn-camera").addEventListener("click", enableCamera);
+$("btn-camera").addEventListener("click", () => (stream ? disableCamera() : enableCamera()));
 $("btn-demo").addEventListener("click", () => {
   autoDemo = true;
   demoTimer = 0;
@@ -203,8 +354,16 @@ $("btn-galaxy").addEventListener("click", () => {
   autoDemo = false;
   scene.setMode("galaxy");
 });
+$("btn-fly").addEventListener("click", () => {
+  autoDemo = false;
+  scene.setMode("fly");
+});
 $("btn-reset").addEventListener("click", () => scene.resetView());
-$("btn-firework").addEventListener("click", () => scene.launchFirework());
+$("btn-firework").addEventListener("click", () => {
+  if (curMode === "fly") return nextCamera();
+  scene.launchFirework();
+  audio.firework();
+});
 $("btn-sound").addEventListener("click", (e) => {
   audio.setMuted(!audio.isMuted());
   e.currentTarget.textContent = audio.isMuted() ? "🔇 静音" : "🔊 声音";

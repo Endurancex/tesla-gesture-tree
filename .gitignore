@@ -5,3 +5,24 @@ models/
 token.md
 
 .DS_Store
+
+# Playwright MCP 运行产物
+.playwright-mcp/
+
+# Claude Code / remember 会话记录
+.remember/
+.claude/
+
+# 依赖与日志
+node_modules/
+*.log
+npm-debug.log*
+
+# 临时文件
+tmp/
+*.swp
+.vscode/
+.idea/
+
+# 打包产物
+*.zip
