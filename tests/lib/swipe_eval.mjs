@@ -35,12 +35,7 @@ export function poseLocal(pose, curl = 0) {
     return localHand([curl, curl, curl, curl], t);
   }
   if (pose === "fist") return localHand([1, 1, 1, 1], THUMB.fist);
-  if (pose === "point") { // 比心:拇指与食指交叉,其余三指弯曲
-    const h = localHand([0, 1, 1, 1], { x: -0.035, y: -0.323 });
-    h[3] = { x: -0.105, y: -0.272 }; h[4] = { x: -0.035, y: -0.323 };
-    h[6] = { x: -0.077, y: -0.281 }; h[7] = { x: -0.06, y: -0.345 }; h[8] = { x: -0.065, y: -0.411 };
-    return h;
-  }
+  if (pose === "point") return localHand([0, 1, 1, 1], THUMB.point);
   const h = localHand([0, 0, 0, 0], { x: -0.075, y: -0.29 }); // pinch
   h[6] = { x: -0.09, y: -0.26 }; h[7] = { x: -0.09, y: -0.30 }; h[8] = { x: -0.078, y: -0.29 };
   return h;
