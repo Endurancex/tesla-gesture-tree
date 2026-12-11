@@ -12,6 +12,13 @@ const MODEL_SOURCES = [
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
 ];
 
+// ======== 检测置信度(MediaPipe 默认均为 0.5)========
+// 车机摄像头偏暗/逆光,过高会丢手,过低会误检;检测略提高以压制误检,跟踪保持默认以便手快速移动时不掉。
+const MIN_DETECTION_CONF = 0.5; // 手掌检测置信度(与 MediaPipe 默认一致;曾调到 0.6,疑似让竖食指这类小手形丢手,已恢复)
+const MIN_PRESENCE_CONF = 0.5; // 手存在置信度
+const MIN_TRACKING_CONF = 0.5; // 跟踪置信度
+const MIN_HANDEDNESS_SCORE = 0; // 左右手分数过滤已关闭(0=不过滤);疑似会把竖食指的手当误检丢掉,未经真机确认
+
 // 模型用 Cache API 缓存:第二次加载直接本地读取,不再下载 7.8MB。
 // 模型文件更新时记得改版本号,避免车机读到旧模型。
 const MODEL_CACHE = "gesture-model-v1";
@@ -96,6 +103,9 @@ export function initHands(onProgress) {
             baseOptions: { modelAssetBuffer: model, delegate },
             runningMode: "VIDEO",
             numHands: 2,
+            minHandDetectionConfidence: MIN_DETECTION_CONF,
+            minHandPresenceConfidence: MIN_PRESENCE_CONF,
+            minTrackingConfidence: MIN_TRACKING_CONF,
           });
         try {
           landmarker = await create("GPU");
@@ -120,59 +130,10 @@ export function handsReady() {
 export function detectHands(video) {
   if (!landmarker) return [];
   const r = landmarker.detectForVideo(video, performance.now());
-  return r.landmarks ?? [];
+  const marks = r.landmarks ?? [];
+  const sides = r.handedness ?? r.handednesses ?? [];
+  return marks.filter((_, i) => (sides[i]?.[0]?.score ?? 1) >= MIN_HANDEDNESS_SCORE);
 }
 
-// 每根手指按 [指根, 近节, 中节, 指尖] 的关键点索引分组(食/中/无名/小指)
-const FINGERS = [
-  [5, 6, 7, 8],
-  [9, 10, 11, 12],
-  [13, 14, 15, 16],
-  [17, 18, 19, 20],
-];
-
-// 阈值由 100 余只真实手部照片(握拳/OK/捏合)的关键点统计得出
-const GAP_OPEN = 0.32; // 其余三指伸直时,拇指食指间距小于它就算捏合(OK 手势)
-const GAP_STRICT = 0.22; // 其余手指也弯曲时,要求拇指食指贴得更紧
-const STRAIGHT = 0.75; // 手指伸直度高于它算伸直
-const FIST_CURL = 0.7; // 中/无名/小指平均伸直度低于它算蜷起
-
-// 分类单只手的姿势: 'fist' | 'palm' | 'pinch' | 'none'
-// aspect = 画面宽/高。关键点 x、z 按宽归一化、y 按高归一化,必须换算后才能算真实距离
-export function classifyGesture(lm, aspect = 4 / 3) {
-  if (!lm || lm.length < 21) return "none";
-
-  const P = (j) => ({ x: lm[j].x * aspect, y: lm[j].y, z: lm[j].z * aspect });
-  const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-
-  const palmSize = (d(P(0), P(9)) + d(P(5), P(17)) * 1.1) / 2;
-  if (palmSize === 0) return "none";
-  const center = { x: 0, y: 0, z: 0 };
-  for (const j of [0, 5, 9, 13, 17]) {
-    const p = P(j);
-    center.x += p.x / 5;
-    center.y += p.y / 5;
-    center.z += p.z / 5;
-  }
-
-  // 伸直度 = 指根到指尖的直线距离 / 三节指骨总长:伸直接近 1,弯曲越多越小。
-  // 手指自身的比值不受手朝向、远近和手腕是否入镜影响
-  const straight = FINGERS.map(([m, p, di, t]) => d(P(m), P(t)) / (d(P(m), P(p)) + d(P(p), P(di)) + d(P(di), P(t))));
-  const [index, middle, ring, pinky] = straight;
-  const others = [middle, ring, pinky];
-  const gap = d(P(4), P(8)) / palmSize;
-  const indexPalm = d(P(8), center) / palmSize;
-  const thumbPalm = d(P(4), center) / palmSize;
-
-  // 捏合:拇指和食指指尖相碰。握拳时拇指也常贴着食指,区别在于另外三指:
-  // OK 手势它们伸直,握拳时它们蜷进掌心
-  if (gap < GAP_OPEN && others.filter((v) => v > STRAIGHT).length >= 2) return "pinch";
-  // 另外三指也弯着的捏合(如捏小东西):食指不能蜷起,且指尖要离开掌心
-  if (gap < GAP_STRICT && index > 0.65 && thumbPalm > 0.75 && indexPalm > 0.8) return "pinch";
-
-  if (index > 0.85 && others.every((value) => value < 0.7) && indexPalm > 1.1 && gap > 0.35) return "point";
-  if ((middle + ring + pinky) / 3 < FIST_CURL && index < 0.9) return "fist";
-  if (straight.filter((v) => v > 0.8).length >= 3 && gap > 0.4) return "palm";
-
-  return "none";
-}
+// 分类/防抖逻辑在无依赖的 gesture.js 中(便于 node 单测),此处保持原导出
+export { classifyGesture, createGestureStabilizer, GESTURE_TUNING } from "./gesture.js";
