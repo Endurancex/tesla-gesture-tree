@@ -26,7 +26,7 @@ const GUIDE = {
     ["✊", "握拳", "还原"],
     ["🖐", "张手", "爆炸放大"],
     ["🤏", "捏住移动", "3D 旋转"],
-    ["☝️", "竖起食指", "持续放烟花"],
+    ["🫰", "拇指食指比心", "持续放烟花"],
     ["👋", "左右挥动", "切换 树/银河/穿梭"],
     ["🤚", "未检测到", "自动演示"],
   ],
@@ -96,7 +96,7 @@ if (DEBUG_GESTURE) {
   draw();
 }
 if (DEBUG_GESTURE) $("gesture").style.whiteSpace = "pre-line";
-const FW_REPEAT_MS = 330; // 保持食指时烟花发射间隔(毫秒)
+const FW_REPEAT_MS = 330; // 保持比心时烟花发射间隔(毫秒)
 let nextFwAt = 0;
 let detectionFailed = false;
 let lastVideoTime = -1;
@@ -110,14 +110,14 @@ const GESTURE_TEXT = {
   fist: "✊ 握拳 → 还原",
   palm: "🖐 张手 → 爆炸放大",
   rotate: "🤏 捏住移动 → 3D 旋转",
-  point: "☝️ 竖起食指 → 持续放烟花",
+  point: "🫰 比心 → 持续放烟花",
   none: "🤚 未检测到手",
 };
 const FLY_TEXT = {
   palm: "🖐 张手 → 加速",
   fist: "✊ 握拳 → 慢动作",
   pinch: "🤏 捏合 → 切换视角",
-  point: "☝️ 食指(穿梭模式无效)",
+  point: "🫰 比心(穿梭模式无效)",
 };
 
 // 对渲染侧新接口做防御:方法不存在时静默忽略
@@ -339,9 +339,9 @@ function frame(now) {
           const T = GESTURE_TUNING;
           gestureEl.textContent +=
             `\n原始:${f.raw} 稳定:${action.kind ?? "-"}` +
-            `\n食指伸直 ${f.index.toFixed(2)} ${ok(f.point.index)}(需>${T.pointIndex})` +
+            `\n拇食交叉 ${ok(f.point.cross)}` +
             `\n中/无/小 ${f.middle.toFixed(2)}/${f.ring.toFixed(2)}/${f.pinky.toFixed(2)} ${ok(f.point.others)}(需都<${T.pointOthers})` +
-            `\n指尖距掌心 ${f.reach.toFixed(2)} ${ok(f.point.reach)}(需>${T.pointReach})  拇食间距 ${f.gap.toFixed(2)} ${ok(f.point.gap)}(需>0.35)`;
+            `\n食指尖距掌心 ${f.reach.toFixed(2)} ${ok(f.point.reach)}(需>${T.heartReach})  拇食间距 ${f.gap.toFixed(2)} ${ok(f.point.gap)}(需<${T.heartGap})`;
         }
       }
     }

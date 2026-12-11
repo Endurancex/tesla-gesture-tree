@@ -7,9 +7,9 @@ export const GESTURE_TUNING = {
   pinchGapStrict: 0.22, // 其余手指也弯曲时更严格的捏合间距
   straight: 0.75, // 指节伸直度(指根到指尖直线/指骨总长)高于它算伸直
   fistCurl: 0.7, // 中/无名/小指平均伸直度低于它算握拳
-  pointIndex: 0.83, // 食指伸直度下限
-  pointOthers: 0.72, // 其余三指伸直度上限
-  pointReach: 1.05, // 食指尖离掌心距离/掌宽 下限
+  heartReach: 0.9, // 比心:食指尖离掌心距离/掌宽 下限(握拳时指尖贴掌心,低于它)
+  heartGap: 0.6, // 比心:拇指尖-食指尖间距/掌宽 小于它(两指交叉时指尖本就靠近)
+  pointOthers: 0.72, // 比心:其余三指伸直度上限(三指需弯曲)
   palmStraight: 0.8, // 张手:至少 3 指伸直度高于它
   palmMissing: 0, // 张手:四指里允许几根没伸直(0 = 必须四指全伸直,配合拇指共五指)
   palmThumbStraight: 0.8, // 张手:拇指伸直度下限
@@ -24,6 +24,23 @@ export const GESTURE_TUNING = {
 // 分类单只手的原始姿势: 'fist' | 'palm' | 'pinch' | 'point' | 'none'
 // aspect = 画面宽/高。x、z 按宽归一化、y 按高归一化,需换算后才是真实距离。
 // prev = 上一帧稳定手势(用于迟滞)
+// 2D 线段 ab 与 cd 是否"真正交叉":交点在两条线段内部(参数 0.1~0.9,排除指尖刚好相碰的端点接触)
+function segmentsCross(a, b, c, d) {
+  const r = { x: b.x - a.x, y: b.y - a.y };
+  const q = { x: d.x - c.x, y: d.y - c.y };
+  const den = r.x * q.y - r.y * q.x;
+  if (Math.abs(den) < 1e-12) return false; // 平行
+  const t = ((c.x - a.x) * q.y - (c.y - a.y) * q.x) / den;
+  const u = ((c.x - a.x) * r.y - (c.y - a.y) * r.x) / den;
+  return t > 0.1 && t < 0.9 && u > 0.1 && u < 0.9;
+}
+// 比心:拇指的指节线段(2→3、3→4)与食指的指节线段(6→7、7→8)在画面里交叉
+function thumbIndexCross(P) {
+  const th = [[2, 3], [3, 4]];
+  const ix = [[6, 7], [7, 8]];
+  return th.some(([a, b]) => ix.some(([c, d]) => segmentsCross(P(a), P(b), P(c), P(d))));
+}
+
 export function classifyGesture(lm, aspect = 4 / 3, prev = "none", tuning = GESTURE_TUNING) {
   if (!lm || lm.length < 21) return "none";
   const T = tuning;
@@ -49,6 +66,16 @@ export function classifyGesture(lm, aspect = 4 / 3, prev = "none", tuning = GEST
   const indexPalm = d(P(8), center) / palmSize;
   const thumbPalm = d(P(4), center) / palmSize;
 
+  // 比心(对应内部手势名 "point",触发放烟花):拇指与食指交叉、指尖靠近,其余三指弯曲。
+  // 必须排在捏合之前——捏合的"指尖相碰+三指弯曲"形态与它相近,区别在于比心的两指是交叉而不是尖对尖。
+  if (
+    others.every((v) => v < T.pointOthers + H("point", 0.07)) &&
+    gap < T.heartGap + H("point", 0.1) &&
+    indexPalm > T.heartReach - H("point", 0.1) && // 排除握拳:拳头里拇指也会压过食指,但指尖都贴在掌心附近
+    thumbIndexCross(P)
+  )
+    return "point";
+
   const pinchStraight = T.straight - H("pinch", 0.07);
   if (gap < T.pinchGapOpen + H("pinch", 0.08) && others.filter((v) => v > pinchStraight).length >= 2) return "pinch";
   if (
@@ -59,13 +86,7 @@ export function classifyGesture(lm, aspect = 4 / 3, prev = "none", tuning = GEST
   )
     return "pinch";
 
-  if (
-    index > T.pointIndex - H("point", 0.07) &&
-    others.every((v) => v < T.pointOthers + H("point", 0.07)) &&
-    indexPalm > T.pointReach - H("point", 0.15) &&
-    gap > 0.35 - H("point", 0.07)
-  )
-    return "point";
+
   if ((middle + ring + pinky) / 3 < T.fistCurl + H("fist", 0.07) && index < 0.9 + H("fist", 0.05)) return "fist";
   const palmThr = T.palmStraight - H("palm", 0.06);
   // 张手 = 五指张开:四指都伸直(至多容许 palmMissing 根略弯) + 拇指伸直且离开掌心 + 拇食间距够大
@@ -111,10 +132,10 @@ export function gestureFeatures(lm, aspect = 4 / 3, tuning = GESTURE_TUNING) {
     raw: classifyGesture(lm, aspect, "none", T),
     index, middle, ring, pinky, gap, reach,
     point: {
-      index: index > T.pointIndex,
+      cross: thumbIndexCross(P),
       others: [middle, ring, pinky].every((v) => v < T.pointOthers),
-      reach: reach > T.pointReach,
-      gap: gap > 0.35,
+      gap: gap < T.heartGap,
+      reach: reach > T.heartReach,
     },
   };
 }
