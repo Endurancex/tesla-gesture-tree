@@ -44,7 +44,7 @@ export const CONTROL_TUNING = {
   inertiaMin: 0.0015, // 惯性速度低于它即停止
   inertiaMaxMs: 800, // 惯性最长持续
   // --- 烟花 ---
-  fireworkFrames: 1, // 食指被判稳定(需 2 帧)后再持续这么多帧才放烟花,共约 3 帧
+  fireworkFrames: 0, // 食指被判稳定(需 2 帧)后立即放首发烟花(原先再多等 1 帧,体感迟钝)
   fireworkRearmFrames: 3, // 离开食指后需这么多帧才能再次触发
   // --- 手丢失 / 锁定 ---
   lostHoldMs: 250, // 丢帧容忍:这段时间内保持上一状态

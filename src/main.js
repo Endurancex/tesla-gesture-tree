@@ -5,7 +5,7 @@ import { createViewControl } from "./control.js";
 import { gestureFeatures, GESTURE_TUNING } from "./gesture.js";
 import { startCamera, cameraErrorMessage } from "./camera.js";
 import { cycleMode } from "./modes.js";
-import { initHands, handsReady, detectHands } from "./hands.js";
+import { initHands, handsReady, detectHands, loadTrace, downloadedFromNetwork } from "./hands.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("scene");
@@ -75,8 +75,28 @@ let lastActionMode = null; // 手势音效只在状态切换瞬间触发一次
 let autoDemo = true; // 无摄像头时的自动演示
 // 调试:网址加 ?debug=1,手势胶囊多一行实时识别数值(用来排查"某个手势识别不出来")
 const DEBUG_GESTURE = new URLSearchParams(location.search).has("debug");
+// ?debug=1:左上角显示加载耗时日志(模型/WASM 下载、GPU/CPU 初始化、首帧推理),用来定位车机上哪一步慢
+if (DEBUG_GESTURE) {
+  const box = document.createElement("pre");
+  box.style.cssText =
+    "position:fixed;left:6px;top:6px;z-index:99;margin:0;max-width:92vw;max-height:60vh;overflow:auto;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.72);color:#9ef;font:11px/1.35 monospace;white-space:pre-wrap;pointer-events:none";
+  document.body.appendChild(box);
+  const nav = performance.getEntriesByType("navigation")[0];
+  const draw = () => {
+    box.textContent = loadTrace.join("\n");
+  };
+  window.addEventListener("loadtrace", draw);
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) {
+      if (e.duration > 800) loadTrace.push(`[资源慢] ${e.name.replace(/^https?:\/\//, "").slice(0, 55)} ${e.duration.toFixed(0)}ms ${(e.transferSize / 1024).toFixed(0)}KB`);
+    }
+    draw();
+  }).observe({ type: "resource", buffered: true });
+  loadTrace.push(`页面 DOM 就绪 ${nav ? nav.domContentLoadedEventEnd.toFixed(0) : "?"}ms · UA ${navigator.userAgent.slice(0, 80)}`);
+  draw();
+}
 if (DEBUG_GESTURE) $("gesture").style.whiteSpace = "pre-line";
-const FW_REPEAT_MS = 420; // 保持食指时烟花发射间隔(毫秒)
+const FW_REPEAT_MS = 330; // 保持食指时烟花发射间隔(毫秒)
 let nextFwAt = 0;
 let detectionFailed = false;
 let lastVideoTime = -1;
@@ -192,7 +212,11 @@ async function enableCamera() {
     if (!handsReady()) {
       setStatus(`摄像头 OK (${cam.width}×${cam.height}) · 加载手势模型中…`);
       const slowTimer = setTimeout(() => {
-        setStatus("摄像头 OK · 首次加载需下载约 17MB,请继续等待…");
+        setStatus(
+          downloadedFromNetwork()
+            ? "摄像头 OK · 正在下载手势模型和识别引擎(约 17MB,下载后会缓存),请继续等待…"
+            : "摄像头 OK · 模型已在本地缓存,正在初始化识别引擎,请稍候…"
+        );
       }, 12000);
       try {
         await initHands((stage) => {

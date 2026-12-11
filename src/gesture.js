@@ -7,9 +7,9 @@ export const GESTURE_TUNING = {
   pinchGapStrict: 0.22, // 其余手指也弯曲时更严格的捏合间距
   straight: 0.75, // 指节伸直度(指根到指尖直线/指骨总长)高于它算伸直
   fistCurl: 0.7, // 中/无名/小指平均伸直度低于它算握拳
-  pointIndex: 0.85, // 食指伸直度下限
-  pointOthers: 0.7, // 其余三指伸直度上限
-  pointReach: 1.1, // 食指尖离掌心距离/掌宽 下限
+  pointIndex: 0.8, // 食指伸直度下限
+  pointOthers: 0.75, // 其余三指伸直度上限
+  pointReach: 1.0, // 食指尖离掌心距离/掌宽 下限
   palmStraight: 0.8, // 张手:至少 3 指伸直度高于它
   palmGap: 0.4, // 张手:拇指-食指间距/掌宽 下限
   hyst: 1, // 迟滞强度倍数:0 关闭迟滞,1 默认(各阈值放宽约 0.05~0.08)
