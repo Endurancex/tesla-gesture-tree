@@ -36,18 +36,31 @@ async function loadModel() {
 export function initHands() {
   if (!initPromise) {
     initPromise = (async () => {
-      const model = await loadModel();
-      const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
-      const create = (delegate) =>
-        HandLandmarker.createFromOptions(vision, {
-          baseOptions: { modelAssetBuffer: model, delegate },
-          runningMode: "VIDEO",
-          numHands: 2,
-        });
+      const visionPromise = FilesetResolver.forVisionTasks(WASM_BASE).then(async (vision) => {
+        try {
+          const response = await fetch(vision.wasmBinaryPath);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const wasmUrl = URL.createObjectURL(await response.blob());
+          return { vision: { ...vision, wasmBinaryPath: wasmUrl }, wasmUrl };
+        } catch {
+          return { vision, wasmUrl: null };
+        }
+      });
+      const [model, { vision, wasmUrl }] = await Promise.all([loadModel(), visionPromise]);
       try {
-        landmarker = await create("GPU");
-      } catch {
-        landmarker = await create("CPU");
+        const create = (delegate) =>
+          HandLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetBuffer: model, delegate },
+            runningMode: "VIDEO",
+            numHands: 2,
+          });
+        try {
+          landmarker = await create("GPU");
+        } catch {
+          landmarker = await create("CPU");
+        }
+      } finally {
+        if (wasmUrl) URL.revokeObjectURL(wasmUrl);
       }
     })().catch((error) => {
       initPromise = null;

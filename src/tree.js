@@ -580,7 +580,7 @@ export function createTreeScene(canvas, hooks = {}) {
     const a = Math.max(0.2, w / h);
     const fovV = (2 * Math.atan(FIT_H / CAM_DIST) * 180) / Math.PI;
     const fovH = (2 * Math.atan(FIT_R / (CAM_DIST * a)) * 180) / Math.PI;
-    camera.fov = Math.max(26, Math.min(60, Math.max(fovV, fovH)));
+    camera.fov = Math.max(26, Math.min(85, Math.max(fovV, fovH)));
     camera.aspect = a;
     camera.updateProjectionMatrix();
     for (const m of [mat, snowMat]) m.uniforms.uPixelRatio.value = pr;
