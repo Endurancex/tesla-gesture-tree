@@ -5,7 +5,7 @@ import { createViewControl } from "./control.js";
 import { gestureFeatures, GESTURE_TUNING } from "./gesture.js";
 import { startCamera, cameraErrorMessage } from "./camera.js";
 import { cycleMode } from "./modes.js";
-import { initHands, handsReady, detectHands, loadTrace, downloadedFromNetwork, loadProgress } from "./hands.js";
+import { initHands, handsReady, detectHands, loadTrace, downloadedFromNetwork, loadProgress, handsPerf } from "./hands.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("scene");
@@ -82,6 +82,11 @@ if (DEBUG_GESTURE) {
     "position:fixed;left:6px;top:6px;z-index:99;margin:0;max-width:92vw;max-height:60vh;overflow:auto;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.72);color:#9ef;font:11px/1.35 monospace;white-space:pre-wrap;pointer-events:none";
   document.body.appendChild(box);
   const nav = performance.getEntriesByType("navigation")[0];
+  // 常驻性能行:FPS / 单次手势推理耗时 / 用的是 GPU 还是 CPU / 像素比,用来判断卡在渲染还是识别
+  var perfEl = document.createElement("div");
+  perfEl.style.cssText =
+    "position:fixed;left:6px;bottom:6px;z-index:99;padding:4px 8px;border-radius:8px;background:rgba(0,0,0,.72);color:#ffd45e;font:11px monospace;pointer-events:none";
+  document.body.appendChild(perfEl);
   const draw = () => {
     box.textContent = loadTrace.join("\n");
   };
@@ -96,6 +101,9 @@ if (DEBUG_GESTURE) {
   draw();
 }
 if (DEBUG_GESTURE) $("gesture").style.whiteSpace = "pre-line";
+const DETECT_MIN_GAP_MS = 50; // 推理最小间隔(≈20Hz)
+const DETECT_MAX_GAP_MS = 120; // 推理最大间隔(≈8Hz),再慢手势就跟不上了
+let lastDetectAt = 0;
 const FW_REPEAT_MS = 330; // 保持食指时烟花发射间隔(毫秒)
 let nextFwAt = 0;
 let detectionFailed = false;
@@ -268,8 +276,13 @@ function frame(now) {
 
   // ---- 手势识别:每个新视频帧都推理,连续 2 帧一致即触发;捏合需松开后才能再次触发 ----
   if (stream && handsReady() && !detectionFailed && video.readyState >= 2) {
-    if (video.currentTime !== lastVideoTime) {
+    // 推理限频:最高约 20 次/秒(与手势防抖按 20fps 调的帧数一致);单次推理偏慢(车机 CPU 等)时
+    // 自动拉长间隔,保证推理最多占一半帧时间,把另一半留给渲染
+    const hp = handsPerf();
+    const detectGap = Math.min(DETECT_MAX_GAP_MS, Math.max(DETECT_MIN_GAP_MS, hp.detectMs * 2));
+    if (video.currentTime !== lastVideoTime && now - lastDetectAt >= detectGap) {
       lastVideoTime = video.currentTime;
+      lastDetectAt = now;
       let marks;
       try {
         marks = detectHands(video);
@@ -376,6 +389,10 @@ function frame(now) {
   fpsT += dt;
   if (fpsT >= 0.5) {
     fpsEl.textContent = `${Math.round(fpsAcc / fpsT)} FPS`;
+    if (DEBUG_GESTURE) {
+      const hp = handsPerf();
+      perfEl.textContent = `FPS ${Math.round(fpsAcc / fpsT)} · 推理 ${hp.detectMs ? hp.detectMs.toFixed(1) : "-"}ms(${hp.delegate}) 间隔≥${Math.min(DETECT_MAX_GAP_MS, Math.max(DETECT_MIN_GAP_MS, hp.detectMs * 2)).toFixed(0)}ms · 像素比 ${Math.min(window.devicePixelRatio || 1, 1.5)} · 画布 ${innerWidth}×${innerHeight}`;
+    }
     fpsAcc = 0;
     fpsT = 0;
   }

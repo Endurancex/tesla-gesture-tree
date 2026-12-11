@@ -226,6 +226,7 @@ export function initHands(onProgress) {
             minTrackingConfidence: MIN_TRACKING_CONF,
           });
           setProg("init", 1);
+          usedDelegate = delegate;
           trace(`  识别器就绪 delegate=${delegate} 用时 ${(performance.now() - tc).toFixed(0)}ms`);
           return lm;
         };
@@ -256,11 +257,17 @@ export function handsReady() {
 
 let detectCount = 0;
 let detectSum = 0;
+let detectEma = 0; // 最近推理耗时的滑动平均(ms),?debug=1 面板显示
+let usedDelegate = "?";
+export function handsPerf() {
+  return { delegate: usedDelegate, detectMs: detectEma };
+}
 export function detectHands(video) {
   if (!landmarker) return [];
   const td = performance.now();
   const r = landmarker.detectForVideo(video, td);
   const d = performance.now() - td;
+  detectEma = detectEma ? detectEma * 0.9 + d * 0.1 : d;
   detectCount++;
   if (detectCount <= 3) trace(`第 ${detectCount} 次推理 ${d.toFixed(0)}ms${detectCount === 1 ? "(含着色器编译)" : ""}`);
   else if (detectCount <= 60) detectSum += d;
