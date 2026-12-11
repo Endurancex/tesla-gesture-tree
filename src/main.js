@@ -2,7 +2,7 @@
 import { createTreeScene } from "./tree.js";
 import { createAudio } from "./audio.js";
 import { createViewControl } from "./control.js";
-import { startCamera } from "./camera.js";
+import { startCamera, cameraErrorMessage } from "./camera.js";
 import { initHands, handsReady, detectHands, classifyGesture } from "./hands.js";
 
 const $ = (id) => document.getElementById(id);
@@ -53,12 +53,20 @@ async function enableCamera() {
     setStatus("请求摄像头权限…");
     cam = await startCamera();
   } catch (e) {
-    setStatus(`摄像头不可用: ${e.name ?? "Error"} ${e.message ?? e} → 演示模式`, false);
+    setStatus(`${cameraErrorMessage(e)} → 演示模式`, false);
     autoDemo = true;
     btn.disabled = false;
     return;
   }
   stream = cam.stream;
+  // 挂挡/权限被收回时轨道会结束,切回演示模式而不是画面冻结
+  cam.onEnded(() => {
+    if (stream !== cam.stream) return;
+    stream = null;
+    video.srcObject = null;
+    autoDemo = true;
+    setStatus("摄像头已断开(可能已挂挡或权限被收回)→ 演示模式", false);
+  });
   video.srcObject = stream;
   try {
     await video.play();
@@ -76,17 +84,26 @@ async function enableCamera() {
     if (!handsReady()) {
       setStatus(`摄像头 OK (${cam.width}×${cam.height}) · 加载手势模型中…`);
       const slowTimer = setTimeout(() => {
-        setStatus("摄像头 OK · 手势模型加载较慢，请继续等待…");
+        setStatus("摄像头 OK · 首次加载需下载约 17MB,请继续等待…");
       }, 12000);
       try {
-        await initHands();
+        await initHands((stage) => {
+          if (stage === "init") {
+            setStatus("摄像头 OK · 初始化手势识别…");
+          } else {
+            const which = stage === "model" ? "手势模型" : "识别引擎";
+            setStatus(`摄像头 OK · ${which}已就绪,继续下载剩余部分…`);
+          }
+        });
       } finally {
         clearTimeout(slowTimer);
       }
     }
     autoDemo = false;
     detectionFailed = false;
-    setStatus(`摄像头已开启 ${cam.width}×${cam.height} · 把手举到舱内摄像头视野内`);
+    setStatus(
+      `摄像头已开启 ${cam.width}×${cam.height}${cam.label ? ` (${cam.label})` : ""} · 把手举到舱内摄像头视野内`
+    );
   } catch (e) {
     setStatus(`摄像头 OK,但手势模型加载失败: ${e.message ?? e} → 演示模式`, false);
     autoDemo = true;

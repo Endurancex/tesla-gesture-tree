@@ -12,31 +12,73 @@ const MODEL_SOURCES = [
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
 ];
 
+// 模型用 Cache API 缓存:第二次加载直接本地读取,不再下载 7.8MB。
+// 模型文件更新时记得改版本号,避免车机读到旧模型。
+const MODEL_CACHE = "gesture-model-v1";
+const MODEL_TIMEOUT_MS = 30000;
+
 let landmarker = null;
 let initPromise = null;
+let progressCbs = [];
+
+async function fetchBytes(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let cache = null;
+    if (typeof caches !== "undefined") {
+      try {
+        cache = await caches.open(MODEL_CACHE);
+      } catch {
+        cache = null;
+      }
+    }
+    if (cache) {
+      try {
+        const hit = await cache.match(url);
+        if (hit) return new Uint8Array(await hit.arrayBuffer());
+      } catch {
+        /* 缓存读取失败则退回网络下载 */
+      }
+    }
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (cache) {
+      try {
+        cache.put(url, response.clone());
+      } catch {
+        /* 缓存写入失败不影响本次使用 */
+      }
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function loadModel() {
   const errors = [];
   for (const url of MODEL_SOURCES) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
     try {
-      const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return new Uint8Array(await response.arrayBuffer());
+      return await fetchBytes(url, MODEL_TIMEOUT_MS);
     } catch (error) {
       errors.push(`${url}: ${error.name === "AbortError" ? "下载超时" : error.message}`);
-    } finally {
-      clearTimeout(timer);
     }
   }
   throw new Error(`模型下载失败: ${errors.join("; ")}`);
 }
 
-export function initHands() {
+export function initHands(onProgress) {
+  if (typeof onProgress === "function") progressCbs.push(onProgress);
   if (!initPromise) {
     initPromise = (async () => {
+      const report = (stage) => progressCbs.forEach((cb) => cb(stage));
+      const modelPromise = loadModel().then((model) => {
+        report("model");
+        return model;
+      });
       const visionPromise = FilesetResolver.forVisionTasks(WASM_BASE).then(async (vision) => {
+        report("engine");
         try {
           const response = await fetch(vision.wasmBinaryPath);
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -46,7 +88,8 @@ export function initHands() {
           return { vision, wasmUrl: null };
         }
       });
-      const [model, { vision, wasmUrl }] = await Promise.all([loadModel(), visionPromise]);
+      const [model, { vision, wasmUrl }] = await Promise.all([modelPromise, visionPromise]);
+      report("init");
       try {
         const create = (delegate) =>
           HandLandmarker.createFromOptions(vision, {
