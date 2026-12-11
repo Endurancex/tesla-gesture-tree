@@ -7,13 +7,17 @@ export const GESTURE_TUNING = {
   pinchGapStrict: 0.22, // 其余手指也弯曲时更严格的捏合间距
   straight: 0.75, // 指节伸直度(指根到指尖直线/指骨总长)高于它算伸直
   fistCurl: 0.7, // 中/无名/小指平均伸直度低于它算握拳
-  pointIndex: 0.8, // 食指伸直度下限
-  pointOthers: 0.75, // 其余三指伸直度上限
-  pointReach: 1.0, // 食指尖离掌心距离/掌宽 下限
+  pointIndex: 0.83, // 食指伸直度下限
+  pointOthers: 0.72, // 其余三指伸直度上限
+  pointReach: 1.05, // 食指尖离掌心距离/掌宽 下限
   palmStraight: 0.8, // 张手:至少 3 指伸直度高于它
+  palmMissing: 0, // 张手:四指里允许几根没伸直(0 = 必须四指全伸直,配合拇指共五指)
+  palmThumbStraight: 0.8, // 张手:拇指伸直度下限
+  palmThumbReach: 0.9, // 张手:拇指尖离掌心距离/掌宽 下限
   palmGap: 0.4, // 张手:拇指-食指间距/掌宽 下限
   hyst: 1, // 迟滞强度倍数:0 关闭迟滞,1 默认(各阈值放宽约 0.05~0.08)
   enterFrames: 2, // 切换到新手势需连续一致的帧数(20fps 下 100ms)
+  enterFramesPoint: 4, // 食指(放烟花)需连续一致 4 帧(约 200ms),过渡中伸出的食指不再触发
   dropFrames: 3, // 切换到 none(姿势模糊/过渡)需更多帧,避免过渡帧打断
 };
 
@@ -64,7 +68,15 @@ export function classifyGesture(lm, aspect = 4 / 3, prev = "none", tuning = GEST
     return "point";
   if ((middle + ring + pinky) / 3 < T.fistCurl + H("fist", 0.07) && index < 0.9 + H("fist", 0.05)) return "fist";
   const palmThr = T.palmStraight - H("palm", 0.06);
-  if (straight.filter((v) => v > palmThr).length >= 3 && gap > T.palmGap - H("palm", 0.08)) return "palm";
+  // 张手 = 五指张开:四指都伸直(至多容许 palmMissing 根略弯) + 拇指伸直且离开掌心 + 拇食间距够大
+  const thumbStraight = d(P(1), P(4)) / (d(P(1), P(2)) + d(P(2), P(3)) + d(P(3), P(4)));
+  if (
+    straight.filter((v) => v > palmThr).length >= 4 - (T.palmMissing ?? 0) &&
+    thumbStraight > (T.palmThumbStraight ?? 0) - H("palm", 0.06) &&
+    thumbPalm > (T.palmThumbReach ?? 0) - H("palm", 0.1) &&
+    gap > T.palmGap - H("palm", 0.08)
+  )
+    return "palm";
 
   return "none";
 }
@@ -139,7 +151,15 @@ export function createGestureStabilizer(tuning = GESTURE_TUNING) {
         candidate = raw;
         count = 1;
       }
-      const need = raw === "none" ? tuning.dropFrames : tuning.enterFrames;
+      // 张手(放大/爆炸)与食指(放烟花)是"误触代价高"的手势,进入需要更多帧一致
+      const need =
+        raw === "none"
+          ? tuning.dropFrames
+          : raw === "palm"
+            ? (tuning.enterFramesPalm ?? tuning.enterFrames)
+            : raw === "point"
+              ? (tuning.enterFramesPoint ?? tuning.enterFrames)
+              : tuning.enterFrames;
       if (count >= need) {
         stable = raw;
         candidate = null;

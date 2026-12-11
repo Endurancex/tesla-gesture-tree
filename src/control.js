@@ -32,8 +32,9 @@ export const CONTROL_TUNING = {
   swipeSmoothDCutoff: 8, // One Euro 速度估计的截止频率(Hz),太低会让速度估计滞后
   swipeSmoothBeta: 12, // One Euro 速度系数,越大快速移动时滞后越小
   // --- 张手爆炸强度 ---
-  spreadMin: 1.0, // 指尖散开度(食-小指尖距 + 拇-食指尖距,以掌长计)≤ 它 → 强度 0(估计值,待真机校准)
+  spreadMin: 1.15, // 指尖散开度(食-小指尖距 + 拇-食指尖距,以掌长计)≤ 它 → 强度 0(估计值,待真机校准)
   spreadRange: 1.2, // 再增加这么多 → 强度 1
+  explodeArmFrames: 4, // 张手需持续超过这么多帧(约 200ms)才开始放大,避免手进入画面或挥手途中误触发
   strengthSmooth: 0.5, // 强度指数平滑系数(0~1,越大越跟手)
   // --- 捏住旋转 ---
   pinchSmooth: 0.55, // 掌心速度低通系数(越大越跟手,越小越稳)
@@ -44,7 +45,7 @@ export const CONTROL_TUNING = {
   inertiaMin: 0.0015, // 惯性速度低于它即停止
   inertiaMaxMs: 800, // 惯性最长持续
   // --- 烟花 ---
-  fireworkFrames: 0, // 食指被判稳定(需 2 帧)后立即放首发烟花(原先再多等 1 帧,体感迟钝)
+  fireworkFrames: 0, // 食指被判稳定(需 enterFramesPoint 帧)后立即放首发烟花
   fireworkRearmFrames: 3, // 离开食指后需这么多帧才能再次触发
   // --- 手丢失 / 锁定 ---
   lostHoldMs: 250, // 丢帧容忍:这段时间内保持上一状态
@@ -69,6 +70,7 @@ export function createViewControl(tuning = CONTROL_TUNING) {
   let pinchVel = null; // 平滑后的掌心速度
   let inertia = null; // {vx, vy, until, last}
   let pointFrames = 0;
+  let palmFrames = 0; // 连续张手帧数,用于"放大"的延迟生效
   let releaseFrames = 0;
   let fireworkArmed = true;
   let strength = 0;
@@ -266,6 +268,7 @@ export function createViewControl(tuning = CONTROL_TUNING) {
         }
         lastSeen = { kind: "point", mode: null };
         strength = 0;
+        palmFrames = 0;
         return result;
       }
 
@@ -280,6 +283,14 @@ export function createViewControl(tuning = CONTROL_TUNING) {
         const thumbSpan = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
         const scale = c.size > 1e-6 ? c.size : 0.19;
         const spread = Math.max(0, Math.min(1, ((span + thumbSpan) / scale - T.spreadMin) / T.spreadRange));
+        palmFrames++;
+        if (palmFrames <= T.explodeArmFrames) {
+          // 张手刚出现(手进入画面/挥手途中的瞬间张开)先不放大;挥动检测不受影响
+          strength = 0;
+          result.kind = "palm";
+          lastSeen = { kind: "palm", mode: null };
+          return result;
+        }
         strength += (spread - strength) * T.strengthSmooth;
         result.mode = "explode";
         result.strength = strength;
@@ -289,6 +300,7 @@ export function createViewControl(tuning = CONTROL_TUNING) {
       }
 
       strength = 0;
+      palmFrames = 0;
 
       if (gesture === "fist") {
         pinchPrev = null;

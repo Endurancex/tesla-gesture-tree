@@ -232,7 +232,7 @@ test("张手爆炸强度:五指散开>并拢,且平滑上升", () => {
   assert.ok(wide.strength > 0.6, `wide=${wide.strength}`);
   assert.ok(narrow.strength < wide.strength);
   const early = run(createViewControl(), Array.from({ length: 3 }, () => splay(2)));
-  assert.ok(early.at(-1).strength < wide.strength); // 指数平滑,非瞬跳
+  assert.ok((early.at(-1).strength ?? 0) < wide.strength); // 指数平滑且有延迟生效,非瞬跳
 });
 
 test("握拳 -> restore", () => {
@@ -415,7 +415,7 @@ test("非 fly 模式:不输出 flySpeed/flyCamera,捏合仍旋转", () => {
   const out = run(createViewControl(), sweep("pinch", 0.3, 0.6, 12));
   assert.ok(out.every((r) => r.flySpeed === undefined && !r.flyCamera));
   assert.ok(out.some((r) => r.rotate));
-  assert.ok(run(createViewControl(), frames("palm", 5)).at(-1).mode === "explode");
+  assert.ok(run(createViewControl(), frames("palm", 10)).at(-1).mode === "explode");
 });
 
 test("fly:左右挥动仍输出 swipe", () => {
