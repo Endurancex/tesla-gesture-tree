@@ -108,7 +108,11 @@ export function initHands(onProgress) {
             minTrackingConfidence: MIN_TRACKING_CONF,
           });
         try {
-          landmarker = await create("GPU");
+          // 部分车机 GPU 委托会卡住不报错:8 秒没起来就改走 CPU
+          landmarker = await Promise.race([
+            create("GPU"),
+            new Promise((_, rej) => setTimeout(() => rej(new Error("GPU 初始化超时")), 8000)),
+          ]);
         } catch {
           landmarker = await create("CPU");
         }
