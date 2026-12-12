@@ -2,7 +2,9 @@
 // - 页面和 src/ 脚本:网络优先,3 秒没回来就先用缓存(网络慢也能秒开),回来后更新缓存
 // - vendor/(three.js、MediaPipe)和 assets/:缓存优先,后台更新
 // - 手势模型 .task 和 .wasm 由页面自己的 Cache API 管(src/handcore.js),这里不重复缓存
-const CACHE = "app-shell-v1";
+const CACHE = "app-shell-v2";
+// 国内 CDN 上的 three.js(版本号写死在网址里,内容不会变):缓存优先
+const CDN_HOSTS = ["registry.npmmirror.com", "cdn.staticfile.net"];
 const NETWORK_TIMEOUT_MS = 3000;
 
 self.addEventListener("install", () => self.skipWaiting());
@@ -16,7 +18,7 @@ self.addEventListener("activate", (e) =>
 );
 
 async function put(req, res) {
-  if (res && res.ok && res.type === "basic") {
+  if (res && res.ok && (res.type === "basic" || res.type === "cors")) {
     const c = await caches.open(CACHE);
     await c.put(req, res.clone()).catch(() => {});
   }
@@ -53,8 +55,9 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET" || req.headers.has("range")) return;
   const url = new URL(req.url);
+  if (/\.(task|wasm)$/.test(url.pathname) || url.protocol === "blob:") return; // 模型/WASM 由页面自己的 Cache API 管
+  if (CDN_HOSTS.includes(url.hostname)) return e.respondWith(cacheFirst(e));
   if (url.origin !== location.origin) return;
-  if (/\.(task|wasm)$/.test(url.pathname) || url.protocol === "blob:") return;
   const big = /\/(vendor|assets)\//.test(url.pathname);
   e.respondWith(big ? cacheFirst(e) : networkFirst(e));
 });

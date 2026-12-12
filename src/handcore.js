@@ -2,16 +2,21 @@
 // 不依赖 window/document,既能在 Web Worker 里跑(主路径,推理不占渲染线程),也能在主线程跑(Worker 不可用时的退路)。
 import { FilesetResolver, HandLandmarker } from "../vendor/mediapipe/vision_bundle.mjs";
 
-const WASM_BASE = new URL("../vendor/mediapipe/wasm", import.meta.url).href;
-// 模型源按顺序尝试:本地 → HF 国内镜像 → Google 官方 CDN
+// WASM 引擎(9MB)来源:npmmirror(阿里,国内快,与本站文件逐字节相同)→ 本站自带
+const WASM_BASES = [
+  "https://registry.npmmirror.com/@mediapipe/tasks-vision/0.10.14/files/wasm",
+  new URL("../vendor/mediapipe/wasm", import.meta.url).href,
+];
+// 模型源:本站 → Google 官方 CDN。(hf-mirror 会 308 跳转到 huggingface.co,国内不通,已去掉;
+// npmmirror 只给白名单包提供文件,没有现成的国内源)
 const MODEL_SOURCES = [
   new URL("../models/hand_landmarker.task", import.meta.url).href,
-  "https://hf-mirror.com/litert-community/MediaPipe-HandLandmarker-Full/resolve/main/hand_landmarker.task",
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
 ];
+// 下载卡住判定:这么久一个字节都没收到才放弃换下一个源(不再按总时长掐断,慢网速也能下完)
+const STALL_MS = 20000;
 // 模型/WASM 用 Cache API 缓存(按源隔离);模型文件更新时记得改版本号
 const MODEL_CACHE = "gesture-model-v1";
-const MODEL_TIMEOUT_MS = 30000;
 // GPU 初始化(含着色器编译)在车机上很慢:等这么久还没好就先起 CPU 顶上,GPU 好了再热切换。
 // 在 Worker 里 CPU 推理不占渲染线程,所以不必干等 GPU。
 const GPU_WAIT_MS = 5000;
@@ -42,8 +47,8 @@ export function createHandCore(hooks) {
     }
   }
 
-  // 边下载边读取,按字节上报进度;拿不到 Content-Length(如压缩传输)时按预估大小估算
-  async function readWithProgress(response, key, guessBytes) {
+  // 边下载边读取,按字节上报进度;拿不到 Content-Length(如压缩传输)时按预估大小估算。onChunk 用于「卡住」计时复位
+  async function readWithProgress(response, key, guessBytes, onChunk) {
     const encoded = !!response.headers.get("content-encoding");
     const total = (!encoded && Number(response.headers.get("content-length"))) || guessBytes;
     if (!response.body?.getReader) {
@@ -57,6 +62,7 @@ export function createHandCore(hooks) {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      onChunk?.();
       chunks.push(value);
       got += value.length;
       prog(key, Math.min(0.99, got / total), got, total);
@@ -67,70 +73,79 @@ export function createHandCore(hooks) {
       out.set(c, off);
       off += c.length;
     }
-    prog(key, 1);
+    prog(key, 1, got, got);
     return out;
   }
 
-  // 先查 Cache API,未命中再下载并写入缓存
-  async function fetchCached(url, key, guessBytes, timeoutMs) {
+  // 依次尝试多个等价来源:先查本地 Cache API(任一来源缓存过都算命中),都没有再按顺序下载。
+  // 下载只在「STALL_MS 内一个字节都没收到」时才放弃换下一个源,慢但在走的下载不会被掐断。
+  async function fetchFirst(urls, key, guessBytes) {
+    const label = key === "model" ? "模型" : "WASM";
     const cache = await openCache();
-    try {
-      const hit = cache && (await cache.match(url));
-      if (hit) {
-        trace(`${key === "model" ? "模型" : "WASM"} 命中本地缓存`);
-        const buf = new Uint8Array(await hit.arrayBuffer());
-        prog(key, 1, buf.length, buf.length, true);
-        return buf;
-      }
-    } catch {
-      /* 缓存读取失败则退回网络 */
-    }
-    fetchedFromNetwork = true;
-    const controller = new AbortController();
-    const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : 0;
-    try {
-      const t = performance.now();
-      trace(`下载 ${url.replace(/^https?:\/\//, "").slice(0, 60)}`);
-      const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      // 缓存写入与下载并行(不 await 在前面,否则进度条会卡住再一下跳满)
-      let putP = null;
-      if (cache) {
+    if (cache) {
+      for (const url of urls) {
         try {
-          putP = cache.put(url, response.clone()).catch(() => {});
+          const hit = await cache.match(url);
+          if (hit) {
+            trace(`${label} 命中本地缓存`);
+            const buf = new Uint8Array(await hit.arrayBuffer());
+            prog(key, 1, buf.length, buf.length, true);
+            return { buf, url };
+          }
         } catch {
-          /* 缓存写入失败不影响本次使用 */
+          /* 缓存读取失败则退回网络 */
         }
       }
-      const buf = await readWithProgress(response, key, guessBytes);
-      await putP;
-      const ms = performance.now() - t;
-      trace(`  下载完成 ${(buf.length / 1048576).toFixed(1)}MB 用时 ${ms.toFixed(0)}ms (${(buf.length / 1048576 / (ms / 1000)).toFixed(2)}MB/s)`);
-      return buf;
-    } finally {
-      clearTimeout(timer);
     }
-  }
-
-  async function loadModel() {
+    fetchedFromNetwork = true;
     const errors = [];
-    for (const url of MODEL_SOURCES) {
+    for (const url of urls) {
+      const controller = new AbortController();
+      let timer = 0;
+      const kick = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(), STALL_MS);
+      };
+      kick();
       try {
-        return await fetchCached(url, "model", 7.8e6, MODEL_TIMEOUT_MS);
+        const t = performance.now();
+        trace(`下载${label} ${url.replace(/^https?:\/\//, "").slice(0, 60)}`);
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        kick();
+        const buf = await readWithProgress(response, key, guessBytes, kick);
+        const ms = performance.now() - t;
+        trace(`  下载完成 ${(buf.length / 1048576).toFixed(1)}MB 用时 ${ms.toFixed(0)}ms (${(buf.length / 1048576 / (ms / 1000)).toFixed(2)}MB/s)`);
+        if (cache) cache.put(url, new Response(buf, { headers: { "content-type": response.headers.get("content-type") || "application/octet-stream" } })).catch(() => {});
+        return { buf, url };
       } catch (error) {
-        errors.push(`${url}: ${error.name === "AbortError" ? "下载超时" : error.message}`);
+        const msg = error.name === "AbortError" ? `${STALL_MS / 1000}s 没有数据` : error.message;
+        trace(`  ${label}下载失败(${msg}),换下一个来源`);
+        errors.push(`${url}: ${msg}`);
+      } finally {
+        clearTimeout(timer);
       }
     }
-    throw new Error(`模型下载失败: ${errors.join("; ")}`);
+    throw new Error(`${label}下载失败: ${errors.join("; ")}`);
   }
 
   // Module Worker 里不能用 importScripts,而 MediaPipe 靠它加载 WASM 胶水脚本:
   // 预先取回脚本文本,把 importScripts 换成同步 eval(每次创建识别器 MediaPipe 都会清掉全局 ModuleFactory,所以每次都重新 eval)
-  async function patchWorkerLoader(vision) {
+  async function patchWorkerLoader(loaderUrls) {
     if (!IN_WORKER) return;
-    const res = await fetch(vision.wasmLoaderPath);
-    if (!res.ok) throw new Error(`WASM 胶水脚本 HTTP ${res.status}`);
-    const code = await res.text();
+    let code = null;
+    for (const u of loaderUrls) {
+      try {
+        const res = await fetch(u);
+        if (res.ok) {
+          code = await res.text();
+          break;
+        }
+      } catch {
+        /* 换下一个 */
+      }
+    }
+    if (code == null) throw new Error("WASM 胶水脚本下载失败");
     self.importScripts = () => {
       (0, eval)(code);
     };
@@ -138,25 +153,26 @@ export function createHandCore(hooks) {
 
   async function init({ forceCpu = false } = {}) {
     trace(`开始初始化(${IN_WORKER ? "Worker 线程" : "主线程"})`);
-    const modelP = loadModel().then((m) => {
+    const modelP = fetchFirst(MODEL_SOURCES, "model", 7.8e6).then(({ buf }) => {
       hooks.stage("model");
-      return m;
+      return buf;
     });
-    const visionP = FilesetResolver.forVisionTasks(WASM_BASE).then(async (vision) => {
+    const visionP = (async () => {
+      const sets = await Promise.all(WASM_BASES.map((b) => FilesetResolver.forVisionTasks(b)));
       hooks.stage("engine");
-      await patchWorkerLoader(vision);
-      try {
-        const tw = performance.now();
-        const bytes = await fetchCached(vision.wasmBinaryPath, "wasm", 9.0e6, 0);
-        trace(`  WASM 就绪 ${(bytes.length / 1048576).toFixed(1)}MB 用时 ${(performance.now() - tw).toFixed(0)}ms`);
-        const wasmUrl = URL.createObjectURL(new Blob([bytes], { type: "application/wasm" }));
-        return { ...vision, wasmBinaryPath: wasmUrl };
-      } catch (e) {
-        trace(`WASM 缓存/下载失败(${e?.message ?? e}),交给 MediaPipe 直接加载`);
-        prog("wasm", 1);
-        return vision;
-      }
-    });
+      const { buf, url } = await fetchFirst(
+        sets.map((v) => v.wasmBinaryPath),
+        "wasm",
+        9.0e6
+      );
+      const i = Math.max(0, sets.findIndex((v) => v.wasmBinaryPath === url));
+      const vision = sets[i];
+      // 胶水脚本优先与 WASM 同源,失败再试其它来源(各来源文件逐字节相同)
+      await patchWorkerLoader([vision.wasmLoaderPath, ...sets.filter((_, j) => j !== i).map((v) => v.wasmLoaderPath)]);
+      const wasmUrl = URL.createObjectURL(new Blob([buf], { type: "application/wasm" }));
+      trace(`  WASM 来源 ${url.includes("npmmirror") ? "npmmirror(国内)" : "本站"}`);
+      return { ...vision, wasmBinaryPath: wasmUrl };
+    })();
     const [model, vision] = await Promise.all([modelP, visionP]);
     hooks.stage("init");
     prog("init", 0.1);

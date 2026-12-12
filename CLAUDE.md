@@ -23,6 +23,13 @@
 - 模型/WASM 用 Cache API 缓存,按源(origin)隔离;访问地址变了会重新下载。`?debug=1` 追踪里能看到缓存状态和当前源。
 - 手势按帧计的防抖是按约 20fps 调的;平滑系数已按采样间隔折算,推理间隔限 33~70ms。
 
+## 资源来源与缓存(国内网络)
+- three.js:`index.html` 内联脚本动态写 importmap,顺序 npmmirror → staticfile → 本站 `vendor/`;加载失败记入 sessionStorage 后刷新换下一个。`?three=cn|sf|local` 指定。
+- MediaPipe WASM:npmmirror → 本站(`src/handcore.js` 的 `WASM_BASES`)。手势模型 `.task` 没有国内镜像(npmmirror 只给白名单包;hf-mirror 会跳转 huggingface.co),只能本站 → Google。
+- 各来源文件已核对 SHA-1 与本地 `vendor/`、`models/` 一致;升级版本时要同步改网址里的版本号。
+- 下载按「20 秒没数据」判卡住换源,不按总时长掐断。
+- `sw.js`(Service Worker):页面/src 网络优先(3s 超时用缓存),vendor/assets 及 CDN three.js 缓存优先;`.task`/`.wasm` 不经它(页面 Cache API 管)。改了缓存策略要升 `CACHE` 版本名。
+
 ## 手势约定
 - 放烟花(内部名 `point`):食指伸出、中指/无名指弯曲,**不判断小指**(常被遮挡)。
 - 张手放大幅度由 `src/tree.js` 的 `EXPLODE_GAIN` 与 `src/control.js` 的 `spreadRange`/`strengthSmooth` 控制。
