@@ -404,7 +404,7 @@
     if (window.__appStarted && !errs.length) return;
     var s = Math.round((performance.now() - t0) / 1000), got = done();
     var wait = FILES.filter(function (f) { return !got[f]; });
-    var src = { cn: "npmmirror", sf: "staticfile", local: "本站" }[window.__threeSrc] || "?";
+    var src = ({ cn: "npmmirror", sf: "staticfile", local: "本站" }[window.__threeSrc] || "?") + " · 页面代码来源 " + ({ jsd: "jsDelivr", pages: "GitHub Pages" }[window.__appSrc] || "?");
     var html = "<b>⏳ 正在加载页面 · 已用 " + s + "s</b>";
     if (s >= 3) {
       html += "<small>页面文件 " + (FILES.length - wait.length) + "/" + FILES.length + " 已下载 · three.js 来源 " + src + "</small>";
@@ -523,35 +523,51 @@
 })();
 </script>
 <script>
-// three.js(三维引擎)优先走国内 CDN:npmmirror(阿里)→ staticfile → 本站自带。
-// GitHub Pages 在国内慢且只缓存 10 分钟,国内 CDN 缓存一年。某个源加载失败就记下来,刷新换下一个。
-// 调试:?three=cn / sf / local 指定来源
+// ======== 资源来源(国内网络访问 GitHub Pages 常常很慢甚至不通)========
+// 页面代码(src/)、手势模型:jsDelivr(按提交号固定,内容不可变、可长期缓存)→ 本站 GitHub Pages
+// three.js:npmmirror(阿里)→ staticfile → 本站自带
+// APP_REF 由 tools/stamp.sh 写入(= 包含当前代码的提交号);为空时直接用本站。
+// 某个来源加载失败或 15 秒没启动,记下来刷新换下一个。调试:?app=jsd|pages  ?three=cn|sf|local
 (function () {
-  var SRC = {
+  var APP_REF = "";
+  var REPO = "Endurancex/tesla-gesture-tree";
+  var APP = { jsd: APP_REF ? "https://cdn.jsdelivr.net/gh/" + REPO + "@" + APP_REF + "/" : "", pages: "./" };
+  var THREE_SRC = {
     cn: "https://registry.npmmirror.com/three/0.160.0/files/build/three.module.min.js",
     sf: "https://cdn.staticfile.net/three.js/0.160.0/three.module.min.js",
     local: "./vendor/three/three.module.js",
   };
-  var ORDER = ["cn", "sf", "local"];
-  var tried = [];
-  try { tried = JSON.parse(sessionStorage.getItem("threeTried") || "[]"); } catch (e) {}
-  var q = new URLSearchParams(location.search).get("three");
-  var pick = q && SRC[q] ? q : ORDER.filter(function (k) { return tried.indexOf(k) < 0; })[0] || "local";
-  window.__threeSrc = pick;
+  var qs = new URLSearchParams(location.search);
+  function tried(k) { try { return JSON.parse(sessionStorage.getItem(k) || "[]"); } catch (e) { return []; } }
+  function pick(map, order, key, q) {
+    if (q && map[q]) return q;
+    var t = tried(key);
+    return order.filter(function (k) { return map[k] && t.indexOf(k) < 0; })[0] || order[order.length - 1];
+  }
+  var app = pick(APP, ["jsd", "pages"], "appTried", qs.get("app"));
+  var three = pick(THREE_SRC, ["cn", "sf", "local"], "threeTried", qs.get("three"));
+  window.__appSrc = app;
+  window.__appBase = new URL(APP[app], location.href).href;
+  window.__threeSrc = three;
+  function fail() {
+    // 不知道是 three 还是页面代码卡住:页面代码没到齐先换页面代码的来源,否则换 three 的来源
+    var mainDone = performance.getEntriesByType("resource").some(function (e) { return /\/src\/main\.js/.test(e.name); });
+    var key = mainDone ? "threeTried" : "appTried", cur = mainDone ? three : app, last = mainDone ? "local" : "pages";
+    if (cur === last) return;
+    var t = tried(key); t.push(cur);
+    try { sessionStorage.setItem(key, JSON.stringify(t)); } catch (e) {}
+    location.reload();
+  }
   var im = document.createElement("script");
   im.type = "importmap";
-  im.textContent = JSON.stringify({ imports: { three: SRC[pick] } });
+  im.textContent = JSON.stringify({ imports: { three: new URL(THREE_SRC[three], location.href).href } });
   document.head.appendChild(im);
   var s = document.createElement("script");
   s.type = "module";
-  s.src = "./src/main.js";
-  s.onerror = function () {
-    if (pick === "local") return;
-    tried.push(pick);
-    try { sessionStorage.setItem("threeTried", JSON.stringify(tried)); } catch (e) {}
-    location.reload();
-  };
+  s.src = window.__appBase + "src/main.js";
+  s.onerror = fail;
   document.body.appendChild(s);
+  setTimeout(function () { if (!window.__appStarted) fail(); }, 15000);
 })();
 </script>
 <script>

@@ -9,7 +9,8 @@ import { initHands, handsReady, requestHands, takeHandsResult, loadTrace, downlo
 
 window.__appStarted = true; // 通知开屏脚本:页面脚本已到位,提示交给 main.js
 try {
-  sessionStorage.removeItem("threeTried"); // three.js 已加载成功,下次仍从首选国内 CDN 开始
+  sessionStorage.removeItem("threeTried"); // 已加载成功,下次仍从首选来源开始
+  sessionStorage.removeItem("appTried");
 } catch {
   /* 忽略 */
 }
@@ -105,7 +106,7 @@ let autoDemo = true; // 无摄像头时的自动演示
 // 调试:网址加 ?debug=1,手势胶囊多一行实时识别数值(用来排查"某个手势识别不出来")
 const DEBUG_GESTURE = new URLSearchParams(location.search).has("debug");
 // 版本号:每次改动后手动更新(日期.序号),?debug=1 时显示在右上角,用来确认车机上跑的是不是最新部署
-const APP_VERSION = "2026-12-12.14";
+const APP_VERSION = "2026-12-12.15";
 // ?debug=1:左上角显示加载耗时日志(模型/WASM 下载、GPU/CPU 初始化、首帧推理),用来定位车机上哪一步慢
 if (DEBUG_GESTURE) {
   const box = document.createElement("pre");
@@ -133,7 +134,7 @@ if (DEBUG_GESTURE) {
     }
     draw();
   }).observe({ type: "resource", buffered: true });
-  loadTrace.push(`three.js 来源: ${window.__threeSrc ?? "?"}`);
+  loadTrace.push(`three.js 来源: ${window.__threeSrc ?? "?"} · 页面代码来源: ${window.__appSrc ?? "?"} ${window.__appBase ?? ""}`);
   loadTrace.push(`页面 DOM 就绪 ${nav ? nav.domContentLoadedEventEnd.toFixed(0) : "?"}ms · UA ${navigator.userAgent.slice(0, 80)}`);
   draw();
 }

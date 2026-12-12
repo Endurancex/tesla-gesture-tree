@@ -24,6 +24,9 @@
 - 手势按帧计的防抖是按约 20fps 调的;平滑系数已按采样间隔折算,推理间隔限 33~70ms。
 
 ## 资源来源与缓存(国内网络)
+- 页面代码(src/)和手势模型:jsDelivr `gh/Endurancex/tesla-gesture-tree@<APP_REF>` → Pages。`APP_REF` 在 `index.html`,用 `tools/stamp.sh <sha>` 写入,**必须是 GitHub 上的提交号(PC 推送的那个,不是服务器上的)**;流程:代码提交 → 同步到 PC → 取 PC 的 HEAD → stamp → 再提交同步。`?app=jsd|pages` 指定。
+- 代码跨域加载时 Worker 用同源 blob 包一层(`hands.js`)。
+- 模型/WASM:多源分块并行下载(384KB 块,每源 3 连接,`cache:no-store` 才能拿到 206),失败退回整文件;Cache API 用固定键(`CACHE_KEYS`),与来源网址无关。
 - three.js:`index.html` 内联脚本动态写 importmap,顺序 npmmirror → staticfile → 本站 `vendor/`;加载失败记入 sessionStorage 后刷新换下一个。`?three=cn|sf|local` 指定。
 - MediaPipe WASM:npmmirror → 本站(`src/handcore.js` 的 `WASM_BASES`)。手势模型 `.task` 没有国内镜像(npmmirror 只给白名单包;hf-mirror 会跳转 huggingface.co),只能本站 → Google。
 - 各来源文件已核对 SHA-1 与本地 `vendor/`、`models/` 一致;升级版本时要同步改网址里的版本号。

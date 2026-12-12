@@ -59,7 +59,11 @@ const stage = (name) => {
   trace(`阶段: ${name}`);
   progressCbs.forEach((cb) => cb(name));
 };
-const opts = () => ({ forceCpu: typeof location !== "undefined" && new URLSearchParams(location.search).has("cpu") });
+const opts = () => ({
+  forceCpu: typeof location !== "undefined" && new URLSearchParams(location.search).has("cpu"),
+  // 页面所在地址(GitHub Pages):代码从 jsDelivr 加载时,模型/WASM 的「本站」备用源用它
+  pageBase: typeof location !== "undefined" ? new URL(".", location.href).href : null,
+});
 
 // ---- Worker 路径 ----
 let worker = null;
@@ -79,7 +83,13 @@ function initWorker() {
   return new Promise((resolve, reject) => {
     let w;
     try {
-      w = new Worker(new URL("./hand-worker.js", import.meta.url), { type: "module" });
+      const url = new URL("./hand-worker.js", import.meta.url);
+      // 代码从 jsDelivr 加载时与页面不同源,浏览器不允许直接创建跨源 Worker:用同源 blob 包一层再 import
+      if (url.origin === location.origin) w = new Worker(url, { type: "module" });
+      else {
+        const blob = new Blob([`import ${JSON.stringify(url.href)};`], { type: "text/javascript" });
+        w = new Worker(URL.createObjectURL(blob), { type: "module" });
+      }
     } catch (e) {
       reject(e);
       return;

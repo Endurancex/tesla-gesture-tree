@@ -2,9 +2,9 @@
 // - 页面和 src/ 脚本:网络优先,3 秒没回来就先用缓存(网络慢也能秒开),回来后更新缓存
 // - vendor/(three.js、MediaPipe)和 assets/:缓存优先,后台更新
 // - 手势模型 .task 和 .wasm 由页面自己的 Cache API 管(src/handcore.js),这里不重复缓存
-const CACHE = "app-shell-v2";
+const CACHE = "app-shell-v3";
 // 国内 CDN 上的 three.js(版本号写死在网址里,内容不会变):缓存优先
-const CDN_HOSTS = ["registry.npmmirror.com", "cdn.staticfile.net"];
+const CDN_HOSTS = ["registry.npmmirror.com", "cdn.staticfile.net", "cdn.jsdelivr.net"]; // jsDelivr 按提交号固定,同样不可变
 const NETWORK_TIMEOUT_MS = 3000;
 
 self.addEventListener("install", () => self.skipWaiting());
