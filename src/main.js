@@ -75,6 +75,8 @@ let lastActionMode = null; // 手势音效只在状态切换瞬间触发一次
 let autoDemo = true; // 无摄像头时的自动演示
 // 调试:网址加 ?debug=1,手势胶囊多一行实时识别数值(用来排查"某个手势识别不出来")
 const DEBUG_GESTURE = new URLSearchParams(location.search).has("debug");
+// 版本号:每次改动后手动更新(日期.序号),?debug=1 时显示在右上角,用来确认车机上跑的是不是最新部署
+const APP_VERSION = "2026-12-12.8";
 // ?debug=1:左上角显示加载耗时日志(模型/WASM 下载、GPU/CPU 初始化、首帧推理),用来定位车机上哪一步慢
 if (DEBUG_GESTURE) {
   const box = document.createElement("pre");
@@ -87,6 +89,11 @@ if (DEBUG_GESTURE) {
   perfEl.style.cssText =
     "position:fixed;left:6px;bottom:6px;z-index:99;padding:4px 8px;border-radius:8px;background:rgba(0,0,0,.72);color:#ffd45e;font:11px monospace;pointer-events:none";
   document.body.appendChild(perfEl);
+  const verEl = document.createElement("div");
+  verEl.textContent = `v${APP_VERSION}`;
+  verEl.style.cssText =
+    "position:fixed;right:6px;top:6px;z-index:99;padding:4px 8px;border-radius:8px;background:rgba(0,0,0,.72);color:#9ef;font:11px monospace;pointer-events:none";
+  document.body.appendChild(verEl);
   const draw = () => {
     box.textContent = loadTrace.join("\n");
   };
