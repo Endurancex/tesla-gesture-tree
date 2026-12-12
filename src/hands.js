@@ -220,7 +220,7 @@ export function initHands(onProgress) {
           const lm = await HandLandmarker.createFromOptions(vision, {
             baseOptions: { modelAssetBuffer: model, delegate },
             runningMode: "VIDEO",
-            numHands: 2,
+            numHands: 1, // 控制逻辑只用第一只手;少算一只手的关键点,车机 CPU 上明显更快
             minHandDetectionConfidence: MIN_DETECTION_CONF,
             minHandPresenceConfidence: MIN_PRESENCE_CONF,
             minTrackingConfidence: MIN_TRACKING_CONF,

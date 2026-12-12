@@ -223,7 +223,9 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
 export function createTreeScene(canvas, hooks = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true });
+  let qScale = 1; // 自适应画质:帧率低时降低渲染分辨率
+  let lastW = 0, lastH = 0;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 
   const scene = new THREE.Scene();
@@ -836,7 +838,8 @@ export function createTreeScene(canvas, hooks = {}) {
     // 小视口:按高度缩小粒子像素尺寸并降低叠加亮度,避免加法混合糊成一团
     const vs = Math.max(0.45, Math.min(1, h / 720));
     vScale = vs;
-    const pr = Math.min(window.devicePixelRatio || 1, 1.5);
+    lastW = w; lastH = h;
+    const pr = Math.min(window.devicePixelRatio || 1, 1.5) * qScale;
     renderer.setPixelRatio(pr);
     renderer.setSize(w, h, false);
     const a = Math.max(0.2, w / h);
@@ -857,6 +860,10 @@ export function createTreeScene(canvas, hooks = {}) {
   return {
     render,
     resize,
+    setQuality(s) {
+      qScale = s;
+      if (lastW) resize(lastW, lastH);
+    },
     rotateBy,
     resetView,
     setExplosion,

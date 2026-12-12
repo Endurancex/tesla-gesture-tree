@@ -101,8 +101,8 @@ if (DEBUG_GESTURE) {
   draw();
 }
 if (DEBUG_GESTURE) $("gesture").style.whiteSpace = "pre-line";
-const DETECT_MIN_GAP_MS = 50; // 推理最小间隔(≈20Hz)
-const DETECT_MAX_GAP_MS = 120; // 推理最大间隔(≈8Hz),再慢手势就跟不上了
+const DETECT_MIN_GAP_MS = 33; // 推理最小间隔(≈30Hz)
+const DETECT_MAX_GAP_MS = 70; // 推理最大间隔(≈14Hz):间隔再长,按帧数计的防抖会让手势明显滞后
 let lastDetectAt = 0;
 const FW_REPEAT_MS = 330; // 保持食指时烟花发射间隔(毫秒)
 let nextFwAt = 0;
@@ -110,6 +110,11 @@ let detectionFailed = false;
 let lastVideoTime = -1;
 const viewControl = createViewControl();
 let demoTimer = 0;
+// 自适应画质:帧率持续偏低就降渲染分辨率(最低 0.5),稳定在高帧率一段时间后再逐步回升
+let qScale = 1;
+let lowWin = 0;
+let highWin = 0;
+let lastQDownAt = 0;
 let fpsAcc = 0;
 let fpsT = 0;
 let lastT = performance.now();
@@ -279,7 +284,7 @@ function frame(now) {
     // 推理限频:最高约 20 次/秒(与手势防抖按 20fps 调的帧数一致);单次推理偏慢(车机 CPU 等)时
     // 自动拉长间隔,保证推理最多占一半帧时间,把另一半留给渲染
     const hp = handsPerf();
-    const detectGap = Math.min(DETECT_MAX_GAP_MS, Math.max(DETECT_MIN_GAP_MS, hp.detectMs * 2));
+    const detectGap = Math.min(DETECT_MAX_GAP_MS, Math.max(DETECT_MIN_GAP_MS, hp.detectMs * 1.5));
     if (video.currentTime !== lastVideoTime && now - lastDetectAt >= detectGap) {
       lastVideoTime = video.currentTime;
       lastDetectAt = now;
@@ -391,7 +396,20 @@ function frame(now) {
     fpsEl.textContent = `${Math.round(fpsAcc / fpsT)} FPS`;
     if (DEBUG_GESTURE) {
       const hp = handsPerf();
-      perfEl.textContent = `FPS ${Math.round(fpsAcc / fpsT)} · 推理 ${hp.detectMs ? hp.detectMs.toFixed(1) : "-"}ms(${hp.delegate}) 间隔≥${Math.min(DETECT_MAX_GAP_MS, Math.max(DETECT_MIN_GAP_MS, hp.detectMs * 2)).toFixed(0)}ms · 像素比 ${Math.min(window.devicePixelRatio || 1, 1.5)} · 画布 ${innerWidth}×${innerHeight}`;
+      perfEl.textContent = `FPS ${Math.round(fpsAcc / fpsT)} · 推理 ${hp.detectMs ? hp.detectMs.toFixed(1) : "-"}ms(${hp.delegate}) 间隔≥${Math.min(DETECT_MAX_GAP_MS, Math.max(DETECT_MIN_GAP_MS, hp.detectMs * 1.5)).toFixed(0)}ms · 像素比 ${(Math.min(window.devicePixelRatio || 1, 1.5) * qScale).toFixed(2)} · 画布 ${innerWidth}×${innerHeight}`;
+    }
+    const fpsNow = fpsAcc / fpsT;
+    lowWin = fpsNow < 40 ? lowWin + 1 : 0;
+    highWin = fpsNow > 55 ? highWin + 1 : 0;
+    if (lowWin >= 3 && qScale > 0.5) {
+      qScale = Math.max(0.5, qScale * 0.8);
+      scene.setQuality(qScale);
+      lastQDownAt = now;
+      lowWin = 0;
+    } else if (highWin >= 10 && qScale < 1 && now - lastQDownAt > 10000) {
+      qScale = Math.min(1, qScale * 1.15);
+      scene.setQuality(qScale);
+      highWin = 0;
     }
     fpsAcc = 0;
     fpsT = 0;

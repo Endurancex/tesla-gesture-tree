@@ -70,6 +70,8 @@ export function createViewControl(tuning = CONTROL_TUNING) {
   let pinchVel = null; // 平滑后的掌心速度
   let inertia = null; // {vx, vy, until, last}
   let pointFrames = 0;
+  let lastUpdateAt = null;
+  let timeK = (a) => a;
   let palmFrames = 0; // 连续张手帧数,用于"放大"的延迟生效
   let releaseFrames = 0;
   let fireworkArmed = true;
@@ -155,7 +157,7 @@ export function createViewControl(tuning = CONTROL_TUNING) {
       else if (flyAccel && s < T.flyAccelExit) flyAccel = false;
       if (flyAccel) target = 1 + (T.flyMaxSpeed - 1) * Math.min(1, (s - T.flyAccelExit) / (1 - T.flyAccelExit));
     } else if (curGesture === "fist") target = T.flySlowSpeed;
-    flySpeed += (target - flySpeed) * T.flySmooth;
+    flySpeed += (target - flySpeed) * timeK(T.flySmooth);
     r.flySpeed = flySpeed;
     r.gesture = curGesture;
     // 捏合上升沿 + 冷却(丢帧容忍期内保持上一状态,不重复触发)
@@ -172,6 +174,10 @@ export function createViewControl(tuning = CONTROL_TUNING) {
     // gestures 为 null/undefined 时由内部分类(带迟滞,需传 aspect);传字符串数组则直接使用(测试/外部分类)
     // mode:当前视图 "tree" | "galaxy" | "fly";fly 时额外输出 flySpeed / flyCamera
     update(marks, gestures, now = performance.now(), aspect = 4 / 3, mode = "tree") {
+      // 平滑系数按实际采样间隔折算(基准 50ms):推理被限频变慢时,每次推理走得更多,响应速度不随帧率变
+      const sdt = lastUpdateAt == null ? 50 : Math.min(250, Math.max(10, now - lastUpdateAt));
+      lastUpdateAt = now;
+      timeK = (a) => 1 - Math.pow(1 - a, sdt / 50);
       const r = step(marks, gestures, now, aspect);
       if (mode === "fly") return flyPost(r, now);
       flyReset();
@@ -291,7 +297,7 @@ export function createViewControl(tuning = CONTROL_TUNING) {
           lastSeen = { kind: "palm", mode: null };
           return result;
         }
-        strength += (spread - strength) * T.strengthSmooth;
+        strength += (spread - strength) * timeK(T.strengthSmooth);
         result.mode = "explode";
         result.strength = strength;
         result.kind = "palm";
