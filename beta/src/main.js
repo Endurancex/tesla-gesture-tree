@@ -76,7 +76,7 @@ let autoDemo = true; // 无摄像头时的自动演示
 // 调试:网址加 ?debug=1,手势胶囊多一行实时识别数值(用来排查"某个手势识别不出来")
 const DEBUG_GESTURE = new URLSearchParams(location.search).has("debug");
 // 版本号:每次改动后手动更新(日期.序号),?debug=1 时显示在右上角,用来确认车机上跑的是不是最新部署
-const APP_VERSION = "2026-12-12.9-beta";
+const APP_VERSION = "2026-12-12.10-beta";
 // ?debug=1:左上角显示加载耗时日志(模型/WASM 下载、GPU/CPU 初始化、首帧推理),用来定位车机上哪一步慢
 if (DEBUG_GESTURE) {
   const box = document.createElement("pre");
@@ -377,8 +377,13 @@ function frame(now) {
     }
   }
 
-  // ---- 无摄像头时的自动演示:定时切换形态 ----
+  // ---- 自动演示(没摄像头、或模型还在加载时):树/银河缓慢转动,圣诞树随机放烟花,定时切换形态 ----
   if (autoDemo) {
+    if (curMode !== "fly") scene.rotateBy(dt * 0.12, Math.sin(demoClock * 0.3) * dt * 0.03);
+    if (curMode === "tree" && Math.random() < dt / 2.5) {
+      scene.launchFirework(); // 平均每 2.5 秒一发
+      audio.firework();
+    }
     demoTimer += dt;
     if (demoTimer > 7) {
       demoTimer = 0;
@@ -387,9 +392,9 @@ function frame(now) {
     }
   }
 
+  demoClock += dt;
   // ---- 穿梭速度:手势 > 演示自动变速 ----
   if (curMode === "fly") {
-    demoClock += dt;
     let v = gestureSpeed;
     if (autoDemo && !stream) {
       const w = Math.sin(demoClock / 4);
