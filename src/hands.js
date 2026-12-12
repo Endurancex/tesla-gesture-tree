@@ -191,6 +191,12 @@ export function initHands(onProgress) {
         trace(`阶段: ${stage}`);
         progressCbs.forEach((cb) => cb(stage));
       };
+      // 申请持久存储,降低车机浏览器在空间紧张时清掉模型缓存的概率;同时把缓存可用性写进 debug 追踪
+      try {
+        navigator.storage?.persist?.().then((ok) => trace(`持久存储 ${ok ? "已授予" : "未授予"} · Cache API ${typeof caches !== "undefined" ? "可用" : "不可用"} · 安全上下文 ${window.isSecureContext} · 源 ${location.origin}`));
+      } catch {
+        /* 忽略 */
+      }
       trace(`开始初始化 hasSIMD引擎=${vision_hint()} 线程=${navigator.hardwareConcurrency} 内存=${navigator.deviceMemory ?? "?"}GB`);
       const modelPromise = loadModel().then((model) => {
         report("model");
@@ -213,6 +219,7 @@ export function initHands(onProgress) {
       const [model, { vision, wasmUrl }] = await Promise.all([modelPromise, visionPromise]);
       report("init");
       setProg("init", 0.3);
+      let deferRevoke = false;
       try {
         const create = async (delegate) => {
           const tc = performance.now();
@@ -230,18 +237,42 @@ export function initHands(onProgress) {
           trace(`  识别器就绪 delegate=${delegate} 用时 ${(performance.now() - tc).toFixed(0)}ms`);
           return lm;
         };
-        try {
-          // 部分车机 GPU 委托会卡住不报错:8 秒没起来就改走 CPU
-          landmarker = await Promise.race([
-            create("GPU"),
-            new Promise((_, rej) => setTimeout(() => rej(new Error("GPU 初始化超时")), 8000)),
-          ]);
-        } catch (e) {
-          trace(`GPU 失败/超时(${e?.message ?? e}),改用 CPU`);
+        // GPU 在车机上初始化很慢(着色器编译):不再 8 秒就放弃,而是 8 秒没好就先用 CPU 顶上,
+        // GPU 后台继续编译,好了再热切换(CPU 版随即关闭释放内存)。GPU 出错则一直用 CPU。
+        const gpuP = create("GPU");
+        gpuP.catch(() => {});
+        const first = await Promise.race([
+          gpuP.then((lm) => ({ lm, gpu: true })),
+          new Promise((r) => setTimeout(() => r(null), 8000)),
+        ]).catch((e) => {
+          trace(`GPU 失败(${e?.message ?? e}),改用 CPU`);
+          return null;
+        });
+        if (first) {
+          landmarker = first.lm;
+        } else {
+          trace("GPU 8 秒未就绪,先用 CPU,GPU 后台继续");
           landmarker = await create("CPU");
+          const cpuLm = landmarker;
+          gpuP.then(
+            (lm) => {
+              landmarker = lm;
+              usedDelegate = "GPU";
+              detectEma = 0;
+              trace("GPU 就绪,已从 CPU 热切换到 GPU");
+              try { cpuLm.close(); } catch { /* 忽略 */ }
+              if (wasmUrl) URL.revokeObjectURL(wasmUrl);
+            },
+            (e) => {
+              trace(`GPU 最终失败(${e?.message ?? e}),保持 CPU`);
+              if (wasmUrl) URL.revokeObjectURL(wasmUrl);
+            }
+          );
+          deferRevoke = true;
+          return;
         }
       } finally {
-        if (wasmUrl) URL.revokeObjectURL(wasmUrl);
+        if (wasmUrl && !deferRevoke) URL.revokeObjectURL(wasmUrl);
       }
     })().catch((error) => {
       initPromise = null;
