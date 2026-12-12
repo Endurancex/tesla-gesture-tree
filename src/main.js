@@ -106,7 +106,7 @@ let autoDemo = true; // 无摄像头时的自动演示
 // 调试:网址加 ?debug=1,手势胶囊多一行实时识别数值(用来排查"某个手势识别不出来")
 const DEBUG_GESTURE = new URLSearchParams(location.search).has("debug");
 // 版本号:每次改动后手动更新(日期.序号),?debug=1 时显示在右上角,用来确认车机上跑的是不是最新部署
-const APP_VERSION = "2026-12-12.15-legacy";
+const APP_VERSION = "2026-12-12.16";
 // ?debug=1:左上角显示加载耗时日志(模型/WASM 下载、GPU/CPU 初始化、首帧推理),用来定位车机上哪一步慢
 if (DEBUG_GESTURE) {
   const box = document.createElement("pre");

@@ -23,6 +23,11 @@
 - 模型/WASM 用 Cache API 缓存,按源(origin)隔离;访问地址变了会重新下载。`?debug=1` 追踪里能看到缓存状态和当前源。
 - 手势按帧计的防抖是按约 20fps 调的;平滑系数已按采样间隔折算,推理间隔限 33~70ms。
 
+## 手势引擎
+- 默认:老版 MediaPipe Hands(`src/legacyhands.js`),轻量模型,全部文件来自 npmmirror `@mediapipe/hands@0.4.1675469240`(它在 npmmirror 白名单里),主线程 GPU 推理。
+- `?engine=tasks`:新版 tasks-vision(Worker 推理,`handcore.js`/`hand-worker.js`),模型 `.task` 无国内源。
+- 新版 `.task` 不能用老版 tflite 拼(缺 NormalizationOptions 元数据)。两者关键点在官方示例图上平均相差约 2% 掌长。
+
 ## 资源来源与缓存(国内网络)
 - 页面代码(src/)和手势模型:jsDelivr `gh/Endurancex/tesla-gesture-tree@<APP_REF>` → Pages。`APP_REF` 在 `index.html`,用 `tools/stamp.sh <sha>` 写入,**必须是 GitHub 上的提交号(PC 推送的那个,不是服务器上的)**;流程:代码提交 → 同步到 PC → 取 PC 的 HEAD → stamp → 再提交同步。`?app=jsd|pages` 指定。
 - 代码跨域加载时 Worker 用同源 blob 包一层(`hands.js`)。
@@ -42,4 +47,4 @@
 - 新功能先放分支(如 `worker-inference`),用 `tools/make-beta.sh <分支>` 在 `main` 上生成 `beta/` 目录,车机访问 `<站点>/beta/?debug=1` 测试,根目录正式版不受影响。
 - `beta/` 只含 `index.html` 和 `src/`,vendor/models/assets 引用根目录同一份(模型缓存共用);版本号自动加 `-beta` 后缀。
 - 不要手改 `beta/`,改分支后重新生成。确认没问题后把分支合并进 `main`,再删掉 `beta/`。
-- 目前没有 beta:`worker-inference` 已于 2026-12-12 并入 `main`。
+- 目前没有 beta:`worker-inference`、`legacy-hands` 已于 2026-12-12 并入 `main`。
