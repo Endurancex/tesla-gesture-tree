@@ -33,9 +33,9 @@ test("幅度:0.2 画面宽的快速挥动不触发,即使手很小/很大", () =
   assert.deepEqual(drive(bell(0.4, 0.62, 600, 200), { size: 0.06 }), []);
 });
 
-test("掌宽组合:远处小手 0.28 的挥动可触发,近处大手需 0.30", () => {
-  assert.equal(drive(bell(0.36, 0.64, 600, 250), { size: 0.06 }).length, 1);
-  assert.equal(drive(bell(0.36, 0.64, 600, 250), { size: 0.2 }).length, 0);
+test("掌宽组合:远处小手 0.24 的挥动可触发,近处大手需 0.26", () => {
+  assert.equal(drive(bell(0.38, 0.62, 600, 250), { size: 0.06 }).length, 1);
+  assert.equal(drive(bell(0.38, 0.62, 600, 250), { size: 0.2 }).length, 0);
 });
 
 test("直线度:净位移够大但来回折返的路径不触发", () => {

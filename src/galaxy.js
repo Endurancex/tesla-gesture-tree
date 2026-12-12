@@ -198,6 +198,30 @@ function outerFill(p) {
   };
 }
 
+// 外盘铺星:0.45R~1.4R 的环带按面积均匀撒小而暗的星,六成贴旋臂(更宽的弥散)、
+// 四成落在臂间,把亮核以外的盘面填满;小尺寸 + 低 alpha,叠加混合下不会糊成白团
+function skirtFill(p) {
+  const cA = new THREE.Color("#a9c4ff");
+  const cB = new THREE.Color("#e8eeff");
+  const cWarm = new THREE.Color("#ffe6c8");
+  const r0 = 0.45 * p.R, r1 = 1.4 * p.R;
+  return (s) => {
+    const r = Math.sqrt(r0 * r0 + Math.random() * (r1 * r1 - r0 * r0));
+    const onArm = Math.random() < 0.6;
+    const a = onArm
+      ? armAngle(p, Math.floor(Math.random() * p.arms), r) + normal() * (0.3 + 0.15 * (r / p.R))
+      : Math.random() * TAU;
+    s.x = Math.cos(a) * r;
+    s.z = Math.sin(a) * r;
+    s.y = normal() * p.thick * p.R * 1.1 + Math.sin(a) * 0.04 * Math.max(0, r - p.R);
+    const k = Math.random();
+    s.color.copy(k < 0.15 ? cWarm : cA).lerp(cB, Math.random() * 0.5);
+    s.size = rand(0.07, 0.2) * p.size;
+    const fadeOut = 1 - 0.5 * Math.max(0, (r - p.R) / (r1 - p.R));
+    s.alpha = (onArm ? rand(0.25, 0.5) : rand(0.15, 0.32)) * fadeOut * (p.alpha || 1);
+  };
+}
+
 // 球状星团:外晕里的稀疏致密暖色星球团
 function clusterFill(p, count) {
   const centers = [];
@@ -305,6 +329,7 @@ export function createGalaxy() {
     holder.add(spinner);
     const body = addPoints(spinner, buildStars(counts.stars, spiralFill(p), THREE.AdditiveBlending, 0.5, EXTRA), 2);
     if (counts.outer) addPoints(spinner, buildStars(counts.outer, outerFill(p), THREE.AdditiveBlending, 0.5, EXTRA), 2);
+    if (counts.skirt) addPoints(spinner, buildStars(counts.skirt, skirtFill(p), THREE.AdditiveBlending, 0.5, EXTRA), 2);
     if (counts.halo) addPoints(spinner, buildStars(counts.halo, haloFill(p), THREE.AdditiveBlending, 0, EXTRA), 2);
     if (counts.clusters) addPoints(spinner, buildStars(counts.clusters, clusterFill(p, 16), THREE.AdditiveBlending, 0, EXTRA), 2);
     if (counts.dust) addPoints(spinner, buildStars(counts.dust, dustFill(p), THREE.NormalBlending, 0.5), 3);
@@ -313,12 +338,13 @@ export function createGalaxy() {
     return { rig, holder, spinner, body };
   }
 
-  // 主星系:星点数较之前 13 万提升到约 20 万(LOW 自动减半),单点 alpha 同步下调
+  // 主星系:约 27 万点(LOW 自动减半)。新增的点集中在外盘(skirt)、外旋臂(outer)和暗晕(halo),
+  // 亮核部分不加,避免叠加混合把中心糊成白团
   const main = addGalaxy(
     { ...MAIN, hole: 2.5, alpha: 0.78 },
     BH_POS,
     [0.85, 0, 0.25],
-    { stars: 140000, outer: 32000, halo: 12000, clusters: 6000, dust: 18000 },
+    { stars: 140000, skirt: 40000, outer: 52000, halo: 20000, clusters: 6000, dust: 18000 },
     0.05
   );
 
@@ -367,7 +393,7 @@ export function createGalaxy() {
   }, THREE.AdditiveBlending, 0, Math.round(SEA_COUNT * QUALITY));
   addPoints(deco, sea, 0);
 
-  const sky = addPoints(deco, buildStars(12000, skyFill, THREE.AdditiveBlending, 0, EXTRA + 0.4), 0);
+  const sky = addPoints(deco, buildStars(20000, skyFill, THREE.AdditiveBlending, 0, EXTRA + 0.4), 0);
 
   let time = 0;
   let explosion = 0;

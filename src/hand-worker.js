@@ -4,7 +4,8 @@ import { createHandCore } from "./handcore.js";
 const post = (m) => self.postMessage(m);
 const core = createHandCore({
   trace: (line) => post({ type: "trace", line }),
-  prog: (key, v) => post({ type: "prog", key, v }),
+  prog: (key, v, got, total, cached) => post({ type: "prog", key, v, got, total, cached }),
+  step: (text) => post({ type: "step", text }),
   stage: (name) => post({ type: "stage", name }),
   delegateChanged: (delegate) => post({ type: "delegate", delegate }),
 });

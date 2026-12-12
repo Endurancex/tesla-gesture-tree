@@ -13,14 +13,28 @@ export function trace(msg) {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("loadtrace"));
 }
 
-// 加载总进度 0..1:模型 40% + WASM 引擎 40% + 初始化 20%,通过 "loadprogress" 事件通知界面
+// 加载总进度 0..1:模型 35% + WASM 引擎 35% + 初始化/预热 30%,通过 "loadprogress" 事件通知界面
 const prog = { model: 0, wasm: 0, init: 0 };
 export function loadProgress() {
-  return 0.4 * prog.model + 0.4 * prog.wasm + 0.2 * prog.init;
+  return 0.35 * prog.model + 0.35 * prog.wasm + 0.3 * prog.init;
 }
-function setProg(key, v) {
-  prog[key] = Math.max(prog[key], Math.min(1, v));
+// 加载细节(界面提示用):各文件已下载/总字节、是否命中缓存、当前步骤
+const detail = { model: { got: 0, total: 0, cached: false }, wasm: { got: 0, total: 0, cached: false }, step: "" };
+export function loadDetail() {
+  return detail;
+}
+const notify = () => {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("loadprogress"));
+};
+function setProg(key, v, got, total, cached) {
+  prog[key] = Math.max(prog[key], Math.min(1, v));
+  if (detail[key] && got != null) Object.assign(detail[key], { got, total, cached: !!cached });
+  notify();
+}
+function setStep(text) {
+  detail.step = text;
+  trace(`步骤: ${text}`);
+  notify();
 }
 
 let fetchedFromNetwork = false;
@@ -82,7 +96,10 @@ function initWorker() {
           trace(m.line);
           break;
         case "prog":
-          setProg(m.key, m.v);
+          setProg(m.key, m.v, m.got, m.total, m.cached);
+          break;
+        case "step":
+          setStep(m.text);
           break;
         case "stage":
           stage(m.name);
@@ -122,6 +139,7 @@ async function initMain() {
   core = createHandCore({
     trace,
     prog: setProg,
+    step: setStep,
     stage,
     delegateChanged: (d) => {
       delegate = d;

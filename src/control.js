@@ -1,17 +1,17 @@
 // 单手控制:先进入画面的手锁定;挥动切换形态、捏住旋转、食指烟花、张手爆炸、握拳还原
-import { classifyGesture, createGestureStabilizer, createSwipeDetector, palmMetrics } from "./gesture.js";
+import { classifyGesture, createGestureStabilizer, createSwipeDetector, isOpenHand, palmMetrics } from "./gesture.js";
 
 // ======== 可调参数 ========
 export const CONTROL_TUNING = {
   // --- 挥动(张手状态下水平快速移动)---
   // 总原则:大幅度才触发(0.2 画面宽的中等挥动不触发),误触发优先于召回
   swipeWindowMs: 800, // 笔画分析的时间窗(幅度要求变大,给更长的时间完成挥动)
-  swipeMinDx: 0.30, // 笔画水平净位移下限(画面宽度比例);要求大幅挥动
+  swipeMinDx: 0.26, // 笔画水平净位移下限(画面宽度比例);要求大幅挥动
   swipeMinDxPalm: 2.4, // 或位移 ≥ 该倍数的掌长(远处小手放宽);取两者较小
-  swipeMinDxFloor: 0.24, // 但无论手多小,位移都不低于它(>0.2,保证小/中幅度晃动不触发)
-  swipeMinSpeed: 0.45, // 笔画平均水平速度下限(画面宽/秒),过慢的漂移不算
-  swipePeakSpeed: 0.8, // 笔画峰值速度下限(画面宽/秒);minimum-jerk 钟形曲线峰值约 1.9×均值
-  swipeMaxSlope: 0.55, // |dy|/|dx| 上限(约 29°),竖直/斜向动作不触发
+  swipeMinDxFloor: 0.22, // 但无论手多小,位移都不低于它(>0.2,保证小/中幅度晃动不触发)
+  swipeMinSpeed: 0.38, // 笔画平均水平速度下限(画面宽/秒),过慢的漂移不算
+  swipePeakSpeed: 0.7, // 笔画峰值速度下限(画面宽/秒);minimum-jerk 钟形曲线峰值约 1.9×均值
+  swipeMaxSlope: 0.65, // |dy|/|dx| 上限(约 29°),竖直/斜向动作不触发
   swipePeakSpanMs: 100, // 峰值速度的最短统计跨度(ms),抑制关键点抖动造成的速度尖峰
   swipeStraight: 0.8, // 直线度:净位移/路径长度下限,来回抖动不触发
   swipePalmFrac: 0.6, // 笔画后 75% 样本中张手帧比例下限,握拳/捏合/食指快速移动不触发
@@ -26,7 +26,7 @@ export const CONTROL_TUNING = {
   swipeFollowMs: 800, // 触发后继续跟踪首笔的真实幅度/峰值,并在此时间内等它结束(触发发生在笔画中段,防止同一长笔画重复触发)
   swipeEndSpeedFrac: 0.3, // 沿首笔方向的速度跌到其峰值的这个比例以下,视为首笔结束
   swipeEndSlackMs: 150, // 新笔画起点允许早于上一笔「结束」判定这么久(掉头回程的起点就在结束处)
-  swipeStartSpeedMax: 0.35, // 笔画起点前的速度上限(画面宽/秒):挥动应从近似停顿开始,手一直在动(如入画)不算
+  swipeStartSpeedMax: 0.5, // 笔画起点前的速度上限(画面宽/秒):挥动应从近似停顿开始,手一直在动(如入画)不算
   swipeMinSamples: 3, // 笔画至少样本数(低帧率下含静止起点)
   swipeSmoothMinCutoff: 2.0, // One Euro 平滑:静止截止频率(Hz),越小越稳
   swipeSmoothDCutoff: 8, // One Euro 速度估计的截止频率(Hz),太低会让速度估计滞后
@@ -184,6 +184,7 @@ export function createViewControl(tuning = CONTROL_TUNING) {
       return r;
     },
     reset,
+    swipeReject: () => swipeDet.lastReject,
   };
 
   function step(marks, gestures, now, aspect) {
@@ -257,11 +258,17 @@ export function createViewControl(tuning = CONTROL_TUNING) {
       }
       if (gesture !== "none") inertia = null; // 做了别的手势就取消惯性
 
-      // 每个可见帧都喂给挥动检测器(含非张手帧,用于「张手占比」判断);仅稳定张手时允许触发
+      // 每个可见帧都喂给挥动检测器(含非张手帧,用于「张手占比」判断)。
+      // 挥动只要「宽松张手」(≥3 指伸直):快速挥动有运动模糊,严格五指判定常掉成 none,以前会导致切换失败。
+      // 捏合/食指/握拳期间不触发。
+      const block = raw === "pinch" || raw === "point" || gesture === "pinch" || gesture === "point";
+      const open = raw === "palm" || gesture === "palm" || (!gestures && raw === "none" && !block && isOpenHand(lm, aspect));
       const stroke = swipeDet.push(
-        { t: now, x: c.x, y: c.y, size: c.size, palm: raw === "palm" || gesture === "palm", block: raw === "pinch" || raw === "point" || gesture === "pinch" || gesture === "point" },
-        gesture === "palm",
+        { t: now, x: c.x, y: c.y, size: c.size, palm: open, block },
+        gesture === "palm" || (gesture === "none" && open),
       );
+      // 画面水平镜像:屏幕上 x 增大 = 向左挥(沿用既有约定)
+      if (stroke) result.swipe = stroke.dir > 0 ? "left" : "right";
 
       if (gesture === "point") {
         clearPinch();
@@ -282,8 +289,6 @@ export function createViewControl(tuning = CONTROL_TUNING) {
 
       if (gesture === "palm") {
         pinchPrev = null;
-        // 画面水平镜像:屏幕上 x 增大 = 向左挥(沿用既有约定)
-        if (stroke) result.swipe = stroke.dir > 0 ? "left" : "right";
         // 爆炸强度只取决于五指张开度(掌宽归一),不受挥动速度影响,避免与切换串扰
         const span = Math.hypot(lm[8].x - lm[20].x, lm[8].y - lm[20].y);
         const thumbSpan = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);

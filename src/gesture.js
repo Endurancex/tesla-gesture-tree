@@ -83,6 +83,19 @@ export function classifyGesture(lm, aspect = 4 / 3, prev = "none", tuning = GEST
   return "none";
 }
 
+// 挥动用的「宽松张手」:四指里至少 3 根大致伸直即可(快速挥动时有运动模糊,
+// 严格的五指张开判定经常掉成 none,导致挥动切换失败)
+export function isOpenHand(lm, aspect = 4 / 3, minStraight = 0.7, minCount = 3) {
+  if (!lm || lm.length < 21) return false;
+  const P = (j) => ({ x: lm[j].x * aspect, y: lm[j].y, z: (lm[j].z ?? 0) * aspect });
+  const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  let n = 0;
+  for (const [m, p, di, t] of FINGERS) {
+    if (d(P(m), P(t)) / (d(P(m), P(p)) + d(P(p), P(di)) + d(P(di), P(t))) > minStraight) n++;
+  }
+  return n >= minCount;
+}
+
 // 每根手指按 [指根, 近节, 中节, 指尖] 的关键点索引分组(食/中/无名/小指)
 const FINGERS = [
   [5, 6, 7, 8],
@@ -239,6 +252,7 @@ export function createSwipeDetector(T) {
   let presenceStart = null;
   let cooldownUntil = -Infinity;
   let last = null; // 最近一次挥动 {dir, t, x0, maxDx, peak, followUntil}
+  let lastReject = null; // ?debug=1:最近一次「位移够大但没触发」的原因,用于真机调参
 
   const reset = () => {
     hist = [];
@@ -249,6 +263,9 @@ export function createSwipeDetector(T) {
 
   return {
     reset,
+    get lastReject() {
+      return lastReject;
+    },
     // 完全清空(含冷却和回程记忆)
     resetAll() {
       reset();
@@ -317,34 +334,38 @@ export function createSwipeDetector(T) {
       // 幅度:画面宽度比例与掌宽取稳健组合,并设下限(远处小手也不低于 floor,避免 0.2 的小挥动触发)
       const size = s.size > 0 ? s.size : Infinity;
       const need = Math.max(T.swipeMinDxFloor, Math.min(T.swipeMinDx, T.swipeMinDxPalm * size));
-      if (dx < need) return null;
-      if (dx / dur < T.swipeMinSpeed) return null;
-      if (dx < Math.abs(dys) / T.swipeMaxSlope) return null; // 方向偏离水平过多
+      const rej = (reason) => {
+        if (dx >= 0.12) lastReject = { reason, t: s.t, dx };
+        return null;
+      };
+      if (dx < need) return rej(`幅度 ${dx.toFixed(2)}<${need.toFixed(2)}`);
+      if (dx / dur < T.swipeMinSpeed) return rej(`均速 ${(dx / dur).toFixed(2)}<${T.swipeMinSpeed}`);
+      if (dx < Math.abs(dys) / T.swipeMaxSlope) return rej("太斜"); // 方向偏离水平过多
 
       let path = 0;
       for (let i = 1; i < seg.length; i++) path += Math.abs(seg[i].x - seg[i - 1].x);
       const peak = peakSpeed(seg, Math.sign(dxs), T.swipePeakSpanMs);
-      if (dx < path * T.swipeStraight) return null; // 直线度:来回抖动路径远大于净位移
-      if (peak < T.swipePeakSpeed) return null;
+      if (dx < path * T.swipeStraight) return rej("不够直"); // 直线度:来回抖动路径远大于净位移
+      if (peak < T.swipePeakSpeed) return rej(`峰速 ${peak.toFixed(2)}<${T.swipePeakSpeed}`);
       // 笔画必须仍在进行(或刚结束):避免窗口滑动后用「已结束的老笔画」迟到触发
       if (recentSpeed(seg, Math.sign(dxs), T.swipePeakSpanMs) < peak * T.swipeLiveSpeedFrac) return null;
 
       // 笔画边缘:起点/终点贴着画面边缘多半是手进入/退出(关键点被截断)
       const m = T.swipeEdgeMargin;
-      if (start.x < m || start.x > 1 - m || cur.x < m || cur.x > 1 - m) return null;
+      if (start.x < m || start.x > 1 - m || cur.x < m || cur.x > 1 - m) return rej("贴画面边缘");
 
       // 张手占比:笔画后 75% 的样本中,张手帧比例须达标(起始半握过渡不算)
       const tail = seg.filter((q) => q.t - start.t >= dur * 1000 * 0.25);
       const palmFrac = tail.length ? tail.filter((q) => q.palm).length / tail.length : 0;
-      if (palmFrac < T.swipePalmFrac || !cur.palm) return null;
+      if (palmFrac < T.swipePalmFrac || !cur.palm) return rej(`张手占比 ${palmFrac.toFixed(2)}`);
 
       // 捏合/食指期间的移动(或刚从捏合松开)不是挥动:笔画及其起点前 swipeBlockLookbackMs 内出现过则否决
-      if (hist.some((q) => q.block && q.t >= start.t - T.swipeBlockLookbackMs)) return null;
+      if (hist.some((q) => q.block && q.t >= start.t - T.swipeBlockLookbackMs)) return rej("刚做过捏合/食指");
 
       const dir = Math.sign(dxs);
       // 回程抑制:刚挥完一次后,反方向且明显更小/更慢的笔画视为收手回程
       if (last && dir !== last.dir && start.t - last.t < T.swipeReturnWindowMs) {
-        if (dx < last.maxDx * T.swipeReturnRatio || peak < last.peak * T.swipeReturnRatio) return null;
+        if (dx < last.maxDx * T.swipeReturnRatio || peak < last.peak * T.swipeReturnRatio) return rej("视为回程");
       }
 
       cooldownUntil = s.t + T.swipeCooldownMs;

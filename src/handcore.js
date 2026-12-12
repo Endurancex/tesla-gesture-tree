@@ -23,10 +23,11 @@ const MIN_TRACKING_CONF = 0.5;
 
 const IN_WORKER = typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope;
 
-// hooks: { trace(msg), prog(key, v), stage(name), delegateChanged(delegate) }
+// hooks: { trace(msg), prog(key, v, got?, total?), step(text), stage(name), delegateChanged(delegate) }
 export function createHandCore(hooks) {
   const trace = hooks.trace;
   const prog = hooks.prog;
+  const step = (t) => hooks.step?.(t);
   let landmarker = null;
   let delegate = "?";
   let fetchedFromNetwork = false;
@@ -58,7 +59,7 @@ export function createHandCore(hooks) {
       if (done) break;
       chunks.push(value);
       got += value.length;
-      prog(key, Math.min(0.99, got / total));
+      prog(key, Math.min(0.99, got / total), got, total);
     }
     const out = new Uint8Array(got);
     let off = 0;
@@ -78,7 +79,7 @@ export function createHandCore(hooks) {
       if (hit) {
         trace(`${key === "model" ? "模型" : "WASM"} 命中本地缓存`);
         const buf = new Uint8Array(await hit.arrayBuffer());
-        prog(key, 1);
+        prog(key, 1, buf.length, buf.length, true);
         return buf;
       }
     } catch {
@@ -158,10 +159,11 @@ export function createHandCore(hooks) {
     });
     const [model, vision] = await Promise.all([modelP, visionP]);
     hooks.stage("init");
-    prog("init", 0.3);
+    prog("init", 0.1);
 
     const create = async (d) => {
       const tc = performance.now();
+      step(d === "GPU" ? "初始化 GPU 识别器" : "初始化 CPU 识别器");
       trace(`创建识别器 delegate=${d}`);
       const lm = await HandLandmarker.createFromOptions(vision, {
         // 模型字节会被 MediaPipe 接管,GPU/CPU 各用一份拷贝
@@ -173,6 +175,17 @@ export function createHandCore(hooks) {
         minTrackingConfidence: MIN_TRACKING_CONF,
       });
       trace(`  识别器就绪 delegate=${d} 用时 ${(performance.now() - tc).toFixed(0)}ms`);
+      prog("init", 0.6);
+      // 预热:先用空白帧推理一次,把 GPU 着色器编译(车机上要好几秒)放在加载阶段,
+      // 否则「已就绪」后第一次举手会卡几秒没反应
+      try {
+        step(d === "GPU" ? "GPU 预热(编译着色器,首次较慢)" : "CPU 预热");
+        const tw = performance.now();
+        lm.detectForVideo(new ImageData(64, 48), performance.now());
+        trace(`  预热推理(${d}) ${(performance.now() - tw).toFixed(0)}ms`);
+      } catch (e) {
+        trace(`  预热失败(${e?.message ?? e}),忽略`);
+      }
       return lm;
     };
     const use = (lm, d) => {

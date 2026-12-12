@@ -5,7 +5,7 @@ import { createViewControl } from "./control.js";
 import { gestureFeatures, GESTURE_TUNING } from "./gesture.js";
 import { startCamera, cameraErrorMessage } from "./camera.js";
 import { cycleMode } from "./modes.js";
-import { initHands, handsReady, requestHands, takeHandsResult, loadTrace, downloadedFromNetwork, loadProgress, handsPerf } from "./hands.js";
+import { initHands, handsReady, requestHands, takeHandsResult, loadTrace, downloadedFromNetwork, loadProgress, loadDetail, handsPerf } from "./hands.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("scene");
@@ -76,7 +76,7 @@ let autoDemo = true; // 无摄像头时的自动演示
 // 调试:网址加 ?debug=1,手势胶囊多一行实时识别数值(用来排查"某个手势识别不出来")
 const DEBUG_GESTURE = new URLSearchParams(location.search).has("debug");
 // 版本号:每次改动后手动更新(日期.序号),?debug=1 时显示在右上角,用来确认车机上跑的是不是最新部署
-const APP_VERSION = "2026-12-12.10";
+const APP_VERSION = "2026-12-12.11";
 // ?debug=1:左上角显示加载耗时日志(模型/WASM 下载、GPU/CPU 初始化、首帧推理),用来定位车机上哪一步慢
 if (DEBUG_GESTURE) {
   const box = document.createElement("pre");
@@ -180,24 +180,64 @@ const uiCollapse = (c) => window.dispatchEvent(new CustomEvent(c ? "ui-collapse"
 // 顶部进度条:随 hands.js 的 loadprogress 事件更新,加载完成后淡出;状态胶囊"已就绪"1.5 秒后也隐藏
 const loadbar = $("loadbar");
 const loadFill = loadbar.firstElementChild;
+const loadHint = $("loadhint");
+const loadT0 = performance.now();
+let shownPct = 0; // 显示用进度:真实进度 + 缓慢爬升(初始化/预热这类没有字节进度的步骤也不会看起来卡死)
+let loadDone = false;
+const MB = (b) => (b / 1048576).toFixed(1);
+function fileLine(name, d, approxMB) {
+  if (d.cached) return `${name} ✓ 本地缓存`;
+  if (d.total && d.got >= d.total) return `${name} ✓ ${MB(d.total)}MB`;
+  if (d.got) return `${name} ${MB(d.got)} / ${MB(d.total)}MB`;
+  return `${name} 等待中(约 ${approxMB}MB)`;
+}
 function showLoadPct() {
-  if (handsReady()) return;
-  const pct = Math.round(loadProgress() * 100);
+  if (loadDone || handsReady()) return;
+  const real = loadProgress() * 100;
+  shownPct = Math.max(shownPct, real);
+  const pct = Math.floor(shownPct);
   loadFill.style.width = pct + "%";
   loadbar.setAttribute("aria-valuenow", String(pct));
+  const d = loadDetail();
+  const secs = Math.round((performance.now() - loadT0) / 1000);
+  const downloading = (!d.model.cached && d.model.got < (d.model.total || 1)) || (!d.wasm.cached && d.wasm.got < (d.wasm.total || 1));
+  const step = downloading ? "下载手势识别文件" : d.step || "准备中";
+  loadHint.innerHTML =
+    `<b>⏳ 手势识别加载中 ${pct}%</b> · ${step} · 已用 ${secs}s` +
+    `<small>${fileLine("手势模型", d.model, 7.5)} · ${fileLine("识别引擎", d.wasm, 9)}</small>` +
+    (downloading || !(d.model.cached && d.wasm.cached)
+      ? "<small>首次打开需下载约 17MB,国内网络可能要一两分钟,请耐心等待;下载后会缓存,下次打开很快。</small>"
+      : "<small>文件已缓存,正在初始化识别器(GPU 首次编译较慢),请稍候。</small>") +
+    "<small>加载期间可以先看自动演示 🎄</small>";
+  setStatus(`⏳ 加载 ${pct}% · ${step}`);
 }
 window.addEventListener("loadprogress", showLoadPct);
+// 每 300ms 向「下一个里程碑」缓慢爬升,最多领先真实进度 12%,且不超过 98%
+setInterval(() => {
+  if (loadDone || handsReady()) return;
+  const real = loadProgress() * 100;
+  const cap = Math.min(98, real + 12);
+  if (shownPct < cap) shownPct += (cap - shownPct) * 0.04;
+  showLoadPct();
+}, 300);
 function finishLoadBar(ok) {
+  if (loadDone && ok) return;
+  loadDone = true;
   loadbar.classList.toggle("err", !ok);
   loadFill.style.width = "100%";
-  if (ok) setTimeout(() => loadbar.classList.add("done"), 400);
+  if (ok) {
+    loadHint.innerHTML = `<b>✅ 手势识别已就绪</b><small>${stream ? "把手举到摄像头前试试" : "点「启动摄像头」即可用手势控制"}</small>`;
+    setTimeout(() => {
+      loadbar.classList.add("done");
+      loadHint.classList.add("done");
+    }, 1500);
+  } else {
+    loadHint.classList.add("done");
+  }
 }
 const loadSteps = new Set();
-const STAGES = { model: "模型", engine: "引擎", init: "初始化" };
 function renderLoad() {
-  const left = ["model", "engine"].filter((k) => !loadSteps.has(k)).map((k) => STAGES[k]);
-  const pct = Math.round(loadProgress() * 100);
-  setStatus(loadSteps.has("init") ? `⏳ 加载 ${pct}% · 初始化` : `⏳ 加载 ${pct}% · ${left.length ? `等${left.join("、")}` : "初始化"}`);
+  showLoadPct();
 }
 function onStage(stage) {
   loadSteps.add(stage);
@@ -372,6 +412,8 @@ function frame(now) {
             `\n食指伸直 ${f.index.toFixed(2)} ${ok(f.point.index)}(需>${T.pointIndex})` +
             `\n中/无 ${f.middle.toFixed(2)}/${f.ring.toFixed(2)} ${ok(f.point.others)}(需都<${T.pointOthers})` +
             `\n指尖距掌心 ${f.reach.toFixed(2)} ${ok(f.point.reach)}(需>${T.pointReach})  拇食间距 ${f.gap.toFixed(2)} ${ok(f.point.gap)}(需>0.35)`;
+          const rj = viewControl.swipeReject?.();
+          if (rj && tsHand - rj.t < 3000) gestureEl.textContent += `\n挥动未触发:${rj.reason}(位移 ${rj.dx.toFixed(2)})`;
         }
       }
     }
@@ -488,5 +530,5 @@ onResize();
 requestAnimationFrame(frame);
 
 // 页面打开即自动开始:后台加载手势模型 + 请求摄像头(浏览器会弹权限提示);失败则展开按钮栏供手动重试
-initHands(onStage).catch(() => {});
+initHands(onStage).then(() => finishLoadBar(true), () => finishLoadBar(false));
 enableCamera();

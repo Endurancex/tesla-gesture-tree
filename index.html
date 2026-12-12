@@ -173,6 +173,15 @@
     transition: width .25s ease-out;
   }
   #loadbar.done { opacity: 0; }
+  #loadhint {
+    position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 50; pointer-events: none;
+    max-width: min(92vw, 560px); padding: 8px 14px; border-radius: 12px; text-align: center;
+    background: rgba(8,14,30,.72); color: #dfefff; font-size: 13px; line-height: 1.5;
+    box-shadow: 0 4px 18px rgba(0,0,0,.35); backdrop-filter: blur(6px); transition: opacity .5s;
+  }
+  #loadhint b { color: #7fd6ff; font-weight: 600; }
+  #loadhint small { display: block; color: #9fb3c8; font-size: 12px; }
+  #loadhint.done { opacity: 0; }
   #loadbar.err i { background: #ff6b6b; box-shadow: none; }
   #status[hidden] { display: none; }
   #panel-toggle {
@@ -368,6 +377,7 @@
 <canvas id="scene"></canvas>
 
 <div id="loadbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="加载进度"><i></i></div>
+<div id="loadhint" aria-live="polite"><b>⏳ 正在准备手势识别…</b></div>
 <div id="ui">
   <button id="panel-toggle" aria-label="隐藏/显示按钮栏" aria-expanded="true" title="隐藏/显示按钮栏">✕</button>
   <div id="guide-wrap">
