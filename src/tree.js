@@ -6,6 +6,8 @@ import { FW_THEMES, FW_SHAPES, FW_PARAMS, FW_KV, FW_EMBER, FW_GOLD, FW_FRAGMENT,
 
 // 圣诞树粒子数:桌面 48000(原 16000);低配(<=4 核或 <=4GB 内存)降为一半
 const LOW_END = typeof navigator !== "undefined" && ((navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4);
+// 张手放大的整体幅度倍数(1=原来;调小则最大放大程度更温和,树和银河共用)
+const EXPLODE_GAIN = 0.7;
 const N_PARTICLES = LOW_END ? 24000 : 48000;
 // 点数变多后加法混合会变亮:按点数比例压低单点 alpha / size(以 16000 为基准)
 const DENSITY = 16000 / N_PARTICLES;
@@ -542,7 +544,7 @@ export function createTreeScene(canvas, hooks = {}) {
 
   function setExplosion(strength) {
     const value = THREE.MathUtils.clamp(strength, 0, 1);
-    explosionTarget = value;
+    explosionTarget = value * EXPLODE_GAIN;
   }
 
   const EMBER = new THREE.Color(FW_EMBER);
@@ -683,7 +685,7 @@ export function createTreeScene(canvas, hooks = {}) {
     if (Math.abs(flyTarget - flyMix) < 0.012) flyMix = flyTarget;
     const vis = 1 - flyMix; // 穿梭模式下树/银河淡出
     const treeLive = flyMix < 0.999;
-    explosion += (explosionTarget - explosion) * Math.min(1, dt * 18);
+    explosion += (explosionTarget - explosion) * Math.min(1, dt * 14);
 
     const ease = 1 - Math.exp(-dt * 10);
     shown.q.slerp(view.q, ease);
@@ -703,8 +705,8 @@ export function createTreeScene(canvas, hooks = {}) {
     const eM = explosion * morph;
     group.scale.setScalar(1 + eM * 0.1);
     // 冲击波/星爆触发:张手越过 0.4 触发一次,回落到 0.12 以下重新待命
-    if (shockArmed && explosionTarget > 0.4) { shockArmed = false; shockT = 0; starFlash = 1; }
-    else if (!shockArmed && explosionTarget < 0.12) shockArmed = true;
+    if (shockArmed && explosionTarget > 0.4 * EXPLODE_GAIN) { shockArmed = false; shockT = 0; starFlash = 1; }
+    else if (!shockArmed && explosionTarget < 0.12 * EXPLODE_GAIN) shockArmed = true;
     starFlash = Math.max(0, starFlash - dt * 1.6);
     if (shockT < 1) shockT = Math.min(1, shockT + dt / 1.1);
     const exploding = eM > 0.003 || Math.abs(explosionTarget - explosion) > 0.003;
