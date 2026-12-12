@@ -27,3 +27,8 @@
 - 放烟花(内部名 `point`):食指伸出、中指/无名指弯曲,**不判断小指**(常被遮挡)。
 - 张手放大幅度由 `src/tree.js` 的 `EXPLODE_GAIN` 与 `src/control.js` 的 `spreadRange`/`strengthSmooth` 控制。
 - 穿梭模式:张手加速、握拳慢动作、捏合切视角。
+
+## Beta 测试版(`/beta/`)
+- 新功能先放分支(如 `worker-inference`),用 `tools/make-beta.sh <分支>` 在 `main` 上生成 `beta/` 目录,车机访问 `<站点>/beta/?debug=1` 测试,根目录正式版不受影响。
+- `beta/` 只含 `index.html` 和 `src/`,vendor/models/assets 引用根目录同一份(模型缓存共用);版本号自动加 `-beta` 后缀。
+- 不要手改 `beta/`,改分支后重新生成。确认没问题后把分支合并进 `main`,再删掉 `beta/`。
