@@ -34,8 +34,8 @@ export const CONTROL_TUNING = {
   // --- 张手爆炸强度 ---
   spreadMin: 1.15, // 指尖散开度(食-小指尖距 + 拇-食指尖距,以掌长计)≤ 它 → 强度 0(估计值,待真机校准)
   spreadRange: 1.2, // 再增加这么多 → 强度 1
-  explodeArmFrames: 4, // 张手需持续超过这么多帧(约 200ms)才开始放大,避免手进入画面或挥手途中误触发
-  strengthSmooth: 0.5, // 强度指数平滑系数(0~1,越大越跟手)
+  explodeArmFrames: 3, // 张手需持续超过这么多帧(约 200ms)才开始放大,避免手进入画面或挥手途中误触发
+  strengthSmooth: 0.7, // 强度指数平滑系数(0~1,越大越跟手)
   // --- 捏住旋转 ---
   pinchSmooth: 0.55, // 掌心速度低通系数(越大越跟手,越小越稳)
   rotateDeadZone: 0.003, // 平滑后单帧位移死区(画面比例),滤掉手抖

@@ -36,7 +36,7 @@ function localHand(curls, thumbTip) {
 const POSES = {
   palm: () => localHand([0, 0, 0, 0], { x: -0.17, y: -0.2 }),
   fist: () => localHand([1, 1, 1, 1], { x: -0.05, y: -0.12 }),
-  point: () => localHand([0, 1, 1, 1], { x: -0.03, y: -0.12 }),
+  point: () => localHand([0, 1, 1, 0], { x: -0.03, y: -0.12 }),
   // OK 手势:食指弯向拇指,另三指伸直
   pinch: () => {
     const h = localHand([0, 0, 0, 0], { x: -0.075, y: -0.29 });

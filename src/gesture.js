@@ -9,6 +9,7 @@ export const GESTURE_TUNING = {
   fistCurl: 0.7, // 中/无名/小指平均伸直度低于它算握拳
   pointIndex: 0.83, // 食指伸直度下限
   pointOthers: 0.72, // 其余三指伸直度上限
+  rockPinky: 0.8, // 摇滚手势(🤘):小指伸直度下限(食指+小指伸直,中指/无名指弯曲)
   pointReach: 1.05, // 食指尖离掌心距离/掌宽 下限
   palmStraight: 0.8, // 张手:至少 3 指伸直度高于它
   palmMissing: 0, // 张手:四指里允许几根没伸直(0 = 必须四指全伸直,配合拇指共五指)
@@ -17,7 +18,7 @@ export const GESTURE_TUNING = {
   palmGap: 0.4, // 张手:拇指-食指间距/掌宽 下限
   hyst: 1, // 迟滞强度倍数:0 关闭迟滞,1 默认(各阈值放宽约 0.05~0.08)
   enterFrames: 2, // 切换到新手势需连续一致的帧数(20fps 下 100ms)
-  enterFramesPoint: 4, // 食指(放烟花)需连续一致 4 帧(约 200ms),过渡中伸出的食指不再触发
+  enterFramesPoint: 3, // 摇滚手势(放烟花)需连续一致 3 帧(约 150ms);食指+小指同时伸出的姿势很少是过渡态,比单食指更不易误触
   dropFrames: 3, // 切换到 none(姿势模糊/过渡)需更多帧,避免过渡帧打断
 };
 
@@ -60,8 +61,11 @@ export function classifyGesture(lm, aspect = 4 / 3, prev = "none", tuning = GEST
     return "pinch";
 
   if (
+    // 内部仍叫 "point"(放烟花触发手势),现在对应摇滚手势:食指+小指伸直,中指/无名指弯曲
     index > T.pointIndex - H("point", 0.07) &&
-    others.every((v) => v < T.pointOthers + H("point", 0.07)) &&
+    pinky > T.rockPinky - H("point", 0.07) &&
+    middle < T.pointOthers + H("point", 0.07) &&
+    ring < T.pointOthers + H("point", 0.07) &&
     indexPalm > T.pointReach - H("point", 0.15) &&
     gap > 0.35 - H("point", 0.07)
   )
@@ -112,7 +116,7 @@ export function gestureFeatures(lm, aspect = 4 / 3, tuning = GESTURE_TUNING) {
     index, middle, ring, pinky, gap, reach,
     point: {
       index: index > T.pointIndex,
-      others: [middle, ring, pinky].every((v) => v < T.pointOthers),
+      others: middle < T.pointOthers && ring < T.pointOthers && pinky > T.rockPinky,
       reach: reach > T.pointReach,
       gap: gap > 0.35,
     },

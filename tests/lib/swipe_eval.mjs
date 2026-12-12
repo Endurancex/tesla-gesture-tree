@@ -35,7 +35,7 @@ export function poseLocal(pose, curl = 0) {
     return localHand([curl, curl, curl, curl], t);
   }
   if (pose === "fist") return localHand([1, 1, 1, 1], THUMB.fist);
-  if (pose === "point") return localHand([0, 1, 1, 1], THUMB.point);
+  if (pose === "point") return localHand([0, 1, 1, 0], THUMB.point);
   const h = localHand([0, 0, 0, 0], { x: -0.075, y: -0.29 }); // pinch
   h[6] = { x: -0.09, y: -0.26 }; h[7] = { x: -0.09, y: -0.30 }; h[8] = { x: -0.078, y: -0.29 };
   return h;

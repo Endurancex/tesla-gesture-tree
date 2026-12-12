@@ -683,7 +683,7 @@ export function createTreeScene(canvas, hooks = {}) {
     if (Math.abs(flyTarget - flyMix) < 0.012) flyMix = flyTarget;
     const vis = 1 - flyMix; // 穿梭模式下树/银河淡出
     const treeLive = flyMix < 0.999;
-    explosion += (explosionTarget - explosion) * Math.min(1, dt * 12);
+    explosion += (explosionTarget - explosion) * Math.min(1, dt * 18);
 
     const ease = 1 - Math.exp(-dt * 10);
     shown.q.slerp(view.q, ease);
