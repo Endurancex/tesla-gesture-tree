@@ -68,6 +68,13 @@ function place(local, { x = 0.5, y = 0.7, rot = 0, scale = 1, mirror = false, no
 const frames = (pose, n, opt) => Array.from({ length: n }, () => place(POSES[pose](), opt));
 
 // ---------- 分类 ----------
+test("食指伸出手势不判断小指:小指伸直或弯曲都算 point", () => {
+  for (const pinkyCurl of [0, 1]) {
+    const lm = place(localHand([0, 1, 1, pinkyCurl], { x: -0.03, y: -0.12 }));
+    assert.equal(classifyGesture(lm, 1), "point", `pinkyCurl=${pinkyCurl}`);
+  }
+});
+
 test("hands.js 可在 node 下加载并保留导出", () => {
   assert.equal(typeof hands.classifyGesture, "function");
   assert.equal(typeof hands.initHands, "function");

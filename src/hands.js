@@ -67,6 +67,7 @@ async function fetchBlobCached(url) {
   return new Blob([buf], { type: "application/wasm" });
 }
 const MODEL_TIMEOUT_MS = 30000;
+const GPU_WAIT_MS = 25000; // GPU 着色器编译在车机上很慢:最多等这么久,仍未好才先用 CPU 顶上(GPU 后台继续)
 
 // ======== 加载耗时追踪(页面加 ?debug=1 时在左上角显示,同时写入 console)========
 const T0 = performance.now();
@@ -239,8 +240,8 @@ export function initHands(onProgress) {
         };
         // GPU 在车机上初始化很慢(着色器编译):不再 8 秒就放弃,而是 8 秒没好就先用 CPU 顶上,
         // GPU 后台继续编译,好了再热切换(CPU 版随即关闭释放内存)。GPU 出错则一直用 CPU。
-        // 车机 GPU 实测会超时:默认直接走 CPU,省掉每次刷新白等的 8 秒;页面加 ?gpu=1 才尝试 GPU
-        if (!new URLSearchParams(location.search).has("gpu")) {
+        // CPU 在车机上单次推理 ~76ms,太慢,必须用 GPU;?cpu=1 可强制 CPU(调试用)
+        if (new URLSearchParams(location.search).has("cpu")) {
           landmarker = await create("CPU");
           return;
         }
@@ -248,7 +249,7 @@ export function initHands(onProgress) {
         gpuP.catch(() => {});
         const first = await Promise.race([
           gpuP.then((lm) => ({ lm, gpu: true })),
-          new Promise((r) => setTimeout(() => r(null), 8000)),
+          new Promise((r) => setTimeout(() => r(null), GPU_WAIT_MS)),
         ]).catch((e) => {
           trace(`GPU 失败(${e?.message ?? e}),改用 CPU`);
           return null;
@@ -256,7 +257,7 @@ export function initHands(onProgress) {
         if (first) {
           landmarker = first.lm;
         } else {
-          trace("GPU 8 秒未就绪,先用 CPU,GPU 后台继续");
+          trace(`GPU ${GPU_WAIT_MS / 1000} 秒未就绪,先用 CPU 顶上,GPU 后台继续编译`);
           landmarker = await create("CPU");
           const cpuLm = landmarker;
           gpuP.then(

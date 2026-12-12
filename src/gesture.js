@@ -9,7 +9,6 @@ export const GESTURE_TUNING = {
   fistCurl: 0.7, // 中/无名/小指平均伸直度低于它算握拳
   pointIndex: 0.83, // 食指伸直度下限
   pointOthers: 0.72, // 其余三指伸直度上限
-  rockPinky: 0.8, // 摇滚手势(🤘):小指伸直度下限(食指+小指伸直,中指/无名指弯曲)
   pointReach: 1.05, // 食指尖离掌心距离/掌宽 下限
   palmStraight: 0.8, // 张手:至少 3 指伸直度高于它
   palmMissing: 0, // 张手:四指里允许几根没伸直(0 = 必须四指全伸直,配合拇指共五指)
@@ -61,9 +60,8 @@ export function classifyGesture(lm, aspect = 4 / 3, prev = "none", tuning = GEST
     return "pinch";
 
   if (
-    // 内部仍叫 "point"(放烟花触发手势),现在对应摇滚手势:食指+小指伸直,中指/无名指弯曲
+    // 内部仍叫 "point"(放烟花触发手势),现在是:食指伸直、中指/无名指弯曲,小指不判断(伸不伸都行,常被遮挡看不到)
     index > T.pointIndex - H("point", 0.07) &&
-    pinky > T.rockPinky - H("point", 0.07) &&
     middle < T.pointOthers + H("point", 0.07) &&
     ring < T.pointOthers + H("point", 0.07) &&
     indexPalm > T.pointReach - H("point", 0.15) &&
@@ -116,7 +114,7 @@ export function gestureFeatures(lm, aspect = 4 / 3, tuning = GESTURE_TUNING) {
     index, middle, ring, pinky, gap, reach,
     point: {
       index: index > T.pointIndex,
-      others: middle < T.pointOthers && ring < T.pointOthers && pinky > T.rockPinky,
+      others: middle < T.pointOthers && ring < T.pointOthers,
       reach: reach > T.pointReach,
       gap: gap > 0.35,
     },

@@ -26,7 +26,7 @@ const GUIDE = {
     ["✊", "握拳", "还原"],
     ["🖐", "张手", "爆炸放大"],
     ["🤏", "捏住移动", "3D 旋转"],
-    ["🤘", "摇滚手势", "持续放烟花"],
+    ["🤘", "食指伸出", "中/无名指弯,小指随意"],
     ["👋", "左右挥动", "切换 树/银河/穿梭"],
     ["🤚", "未检测到", "自动演示"],
   ],
@@ -123,7 +123,7 @@ const GESTURE_TEXT = {
   fist: "✊ 握拳 → 还原",
   palm: "🖐 张手 → 爆炸放大",
   rotate: "🤏 捏住移动 → 3D 旋转",
-  point: "🤘 摇滚手势 → 持续放烟花",
+  point: "🤘 食指伸出(中/无名指弯,小指随意)→ 持续放烟花",
   none: "🤚 未检测到手",
 };
 const FLY_TEXT = {
@@ -359,7 +359,7 @@ function frame(now) {
           const T = GESTURE_TUNING;
           gestureEl.textContent +=
             `\n原始:${f.raw} 稳定:${action.kind ?? "-"}` +
-            `\n食指伸直 ${f.index.toFixed(2)} 小指 ${f.pinky.toFixed(2)}(需>${T.rockPinky}) ${ok(f.point.index)}(需>${T.pointIndex})` +
+            `\n食指伸直 ${f.index.toFixed(2)} ${ok(f.point.index)}(需>${T.pointIndex})` +
             `\n中/无 ${f.middle.toFixed(2)}/${f.ring.toFixed(2)} ${ok(f.point.others)}(需都<${T.pointOthers})` +
             `\n指尖距掌心 ${f.reach.toFixed(2)} ${ok(f.point.reach)}(需>${T.pointReach})  拇食间距 ${f.gap.toFixed(2)} ${ok(f.point.gap)}(需>0.35)`;
         }
