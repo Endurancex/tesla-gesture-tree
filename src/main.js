@@ -106,7 +106,7 @@ let autoDemo = true; // 无摄像头时的自动演示
 // 调试:网址加 ?debug=1,手势胶囊多一行实时识别数值(用来排查"某个手势识别不出来")
 const DEBUG_GESTURE = new URLSearchParams(location.search).has("debug");
 // 版本号:每次改动后手动更新(日期.序号),?debug=1 时显示在右上角,用来确认车机上跑的是不是最新部署
-const APP_VERSION = "2026-12-12.15";
+const APP_VERSION = "2026-12-12.15-legacy";
 // ?debug=1:左上角显示加载耗时日志(模型/WASM 下载、GPU/CPU 初始化、首帧推理),用来定位车机上哪一步慢
 if (DEBUG_GESTURE) {
   const box = document.createElement("pre");
@@ -237,7 +237,7 @@ function showLoadPct() {
     `<b>⏳ 手势识别加载中 ${pct}%</b> · ${step} · 已用 ${secs}s` +
     `<small>${fileLine("手势模型", d.model, 7.5)} · ${fileLine("识别引擎", d.wasm, 9)}</small>` +
     (downloading || !(d.model.cached && d.wasm.cached)
-      ? "<small>首次打开需下载约 17MB,国内网络可能要一两分钟,请耐心等待;下载后会缓存,下次打开很快。</small>"
+      ? "<small>首次打开需下载十几 MB 的手势识别文件,国内网络可能要一两分钟,请耐心等待;下载后会缓存,下次打开很快。</small>"
       : "<small>文件已缓存,正在初始化识别器(GPU 首次编译较慢),请稍候。</small>") +
     "<small>加载期间可以先看自动演示 🎄</small>";
   setStatus(`⏳ 加载 ${pct}% · ${step}`);
