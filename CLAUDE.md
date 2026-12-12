@@ -1,0 +1,29 @@
+# CLAUDE.md
+
+特斯拉车机手势圣诞树(纯静态页面:three.js + MediaPipe 手势识别,GitHub Pages 部署)。
+
+## 开发与测试
+- 无构建步骤,`index.html` + `src/*.js` 直接运行;`vendor/` 内是本地化的 three.js 与 MediaPipe。
+- 测试:`for f in tests/*.test.mjs; do node --test $f; done`(没有 `npm test`)。
+- 本机静态服务:服务器上 `python3 -m http.server 8791 --bind 127.0.0.1`,经隧道访问。
+
+## 版本号
+- `src/main.js` 里的 `APP_VERSION`(格式 `日期.序号`)在 `?debug=1` 时显示在右上角。
+- **每次改动代码后都要递增它**,用来确认车机上跑的是不是最新部署(缓存/Pages 延迟会导致跑旧文件)。
+
+## 同步到本地并部署
+- 本地 Windows 仓库:`C:\GitHub\tesla-gesture-tree`,通过反向隧道访问:`ssh -p 2222 shengjie@127.0.0.1`(需用户先开隧道;远端是 cmd,`^` 要写成 `^^`)。
+- 同步方式:服务器上 `git format-patch -1 --stdout`,`scp -P 2222` 到 `C:/Users/shengjie/`,再 `git am`。补丁应用后提交哈希与服务器不同,内容一致。
+- **推送到 GitHub 要用户自己在本机执行 `git push origin main`**(隧道里的远端会话连不上 GitHub,SSL 证书错误)。推完 Pages 部署约 1~2 分钟,车机强制刷新。
+
+## 车机(AMD Ryzen,Chrome)的性能结论
+- 手势推理必须用 GPU:CPU 单次推理约 76ms,且占主线程,有手势时帧率掉到 20。
+- GPU 初始化在车机上很慢(着色器编译):`hands.js` 最多等 25s,未好先用 CPU 顶上,GPU 好了热切换;`?cpu=1` 强制 CPU。
+- 自适应渲染分辨率在 `main.js`(帧率<40 降分辨率,最低 0.5)。
+- 模型/WASM 用 Cache API 缓存,按源(origin)隔离;访问地址变了会重新下载。`?debug=1` 追踪里能看到缓存状态和当前源。
+- 手势按帧计的防抖是按约 20fps 调的;平滑系数已按采样间隔折算,推理间隔限 33~70ms。
+
+## 手势约定
+- 放烟花(内部名 `point`):食指伸出、中指/无名指弯曲,**不判断小指**(常被遮挡)。
+- 张手放大幅度由 `src/tree.js` 的 `EXPLODE_GAIN` 与 `src/control.js` 的 `spreadRange`/`strengthSmooth` 控制。
+- 穿梭模式:张手加速、握拳慢动作、捏合切视角。
