@@ -17,8 +17,8 @@
 - **推送到 GitHub 要用户自己在本机执行 `git push origin main`**(隧道里的远端会话连不上 GitHub,SSL 证书错误)。推完 Pages 部署约 1~2 分钟,车机强制刷新。
 
 ## 车机(AMD Ryzen,Chrome)的性能结论
-- 手势推理必须用 GPU:CPU 单次推理约 76ms,且占主线程,有手势时帧率掉到 20。
-- GPU 初始化在车机上很慢(着色器编译):`hands.js` 最多等 25s,未好先用 CPU 顶上,GPU 好了热切换;`?cpu=1` 强制 CPU。
+- 手势推理在 Web Worker 里跑(`src/hand-worker.js` + `src/handcore.js`),不占渲染线程;Worker 起不来自动退回主线程。`?noworker` 强制主线程,`?cpu=1` 强制 CPU。
+- 车机 CPU 单次推理约 76ms,优先 GPU:GPU 5s 未就绪先用 CPU 顶上,GPU 好了热切换。
 - 自适应渲染分辨率在 `main.js`(帧率<40 降分辨率,最低 0.5)。
 - 模型/WASM 用 Cache API 缓存,按源(origin)隔离;访问地址变了会重新下载。`?debug=1` 追踪里能看到缓存状态和当前源。
 - 手势按帧计的防抖是按约 20fps 调的;平滑系数已按采样间隔折算,推理间隔限 33~70ms。
@@ -32,3 +32,4 @@
 - 新功能先放分支(如 `worker-inference`),用 `tools/make-beta.sh <分支>` 在 `main` 上生成 `beta/` 目录,车机访问 `<站点>/beta/?debug=1` 测试,根目录正式版不受影响。
 - `beta/` 只含 `index.html` 和 `src/`,vendor/models/assets 引用根目录同一份(模型缓存共用);版本号自动加 `-beta` 后缀。
 - 不要手改 `beta/`,改分支后重新生成。确认没问题后把分支合并进 `main`,再删掉 `beta/`。
+- 目前没有 beta:`worker-inference` 已于 2026-12-12 并入 `main`。
