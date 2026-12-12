@@ -136,7 +136,13 @@ export function createAudio() {
   function unlock() {
     try {
       if (!ctx) init();
-      if (ctx && ctx.state === "suspended") ctx.resume().then(() => applyMode(true), () => {});
+      if (ctx && ctx.state === "suspended") {
+        ctx.resume().then(() => applyMode(true), () => {});
+        // 部分浏览器首次 resume 不触发后续回调,状态变成 running 时再补一次
+        ctx.onstatechange = () => {
+          if (ctx.state === "running") applyMode(true);
+        };
+      }
     } catch {
       /* 静默 */
     }
@@ -810,5 +816,5 @@ export function createAudio() {
     return () => beatListeners.delete(cb);
   }
 
-  return { unlock, setMode, setSpeed, setMuted, isMuted: () => muted, firework, gesture, flyBurst, onBeat, getBeat: () => lastBeat };
+  return { unlock, isRunning: () => !!ctx && ctx.state === "running", setMode, setSpeed, setMuted, isMuted: () => muted, firework, gesture, flyBurst, onBeat, getBeat: () => lastBeat };
 }

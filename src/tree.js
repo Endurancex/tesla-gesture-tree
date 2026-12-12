@@ -685,7 +685,7 @@ export function createTreeScene(canvas, hooks = {}) {
     if (Math.abs(flyTarget - flyMix) < 0.012) flyMix = flyTarget;
     const vis = 1 - flyMix; // 穿梭模式下树/银河淡出
     const treeLive = flyMix < 0.999;
-    explosion += (explosionTarget - explosion) * Math.min(1, dt * 14);
+    explosion += (explosionTarget - explosion) * Math.min(1, dt * 22); // 跟手:时间常数约 45ms
 
     const ease = 1 - Math.exp(-dt * 10);
     shown.q.slerp(view.q, ease);
@@ -738,7 +738,7 @@ export function createTreeScene(canvas, hooks = {}) {
           oy = -(ty - 2.4) * 0.55 * explosion + (sd - 0.5) * 1.1 * explosion;
           sizeK = 1 + explosion * 0.35;
           alphaK = 1 - explosion * 0.4;
-          particleEase = Math.min(1, dt * (5 + sd * 6));
+          particleEase = Math.min(1, dt * (10 + sd * 8)); // 彩灯跟随爆炸的缓动(原 5~11 偏慢,放大缩小显得拖)
         } else {
           // 树冠针叶:只做微微绽放,偏移与离树干距离成比例且上限小,锥形外轮廓保持
           const rel = Math.min(1, rad / TREE_R);
@@ -748,7 +748,7 @@ export function createTreeScene(canvas, hooks = {}) {
           const push = 1 + eM * rel * (0.06 + 0.06 * sd);
           ox = gx * push - tx; oz = gz * push - tz;
           oy = (sd - 0.5) * eM * 0.12 * rel;
-          particleEase = k * (1 - 0.6 * Math.min(1, eM * 2) * (0.5 + 0.5 * sd));
+          particleEase = k * (1 - 0.35 * Math.min(1, eM * 2) * (0.5 + 0.5 * sd));
           sizeK = 1 + eM * 0.12;
           alphaK = 1 - eM * 0.15;
         }

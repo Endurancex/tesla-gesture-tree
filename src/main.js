@@ -7,6 +7,7 @@ import { startCamera, cameraErrorMessage } from "./camera.js";
 import { cycleMode } from "./modes.js";
 import { initHands, handsReady, requestHands, takeHandsResult, loadTrace, downloadedFromNetwork, loadProgress, loadDetail, handsPerf } from "./hands.js";
 
+window.__appStarted = true; // 通知开屏脚本:页面脚本已到位,提示交给 main.js
 const $ = (id) => document.getElementById(id);
 const canvas = $("scene");
 const video = $("preview");
@@ -69,6 +70,29 @@ applyModeUI("tree");
 // 浏览器要求用户操作后才能出声,之后手势触发的音效正常播放
 document.addEventListener("pointerdown", audio.unlock);
 document.addEventListener("keydown", audio.unlock);
+document.addEventListener("touchstart", audio.unlock, { passive: true });
+document.addEventListener("click", audio.unlock);
+// 开屏就尝试出声:浏览器自动播放策略允许(之前在本站点有过交互)时直接有声音;
+// 不允许时显示「点一下开启声音」提示,任意一次点击/触摸即可解锁
+audio.unlock();
+{
+  const pill = document.createElement("div");
+  pill.id = "sound-hint";
+  pill.textContent = "🔇 浏览器限制自动播放 · 点一下屏幕任意处开启声音";
+  pill.style.cssText =
+    "position:fixed;left:50%;bottom:86px;transform:translateX(-50%);z-index:60;padding:8px 14px;border-radius:999px;background:rgba(8,14,30,.78);color:#ffd45e;font-size:13px;pointer-events:none;box-shadow:0 4px 18px rgba(0,0,0,.35);transition:opacity .4s";
+  document.body.appendChild(pill);
+  const check = () => {
+    const on = audio.isRunning() || audio.isMuted();
+    pill.style.opacity = on ? "0" : "1";
+    if (on) {
+      clearInterval(iv);
+      setTimeout(() => pill.remove(), 500);
+    }
+  };
+  const iv = setInterval(check, 700);
+  setTimeout(check, 300);
+}
 
 let stream = null;
 let lastActionMode = null; // 手势音效只在状态切换瞬间触发一次
@@ -76,7 +100,7 @@ let autoDemo = true; // 无摄像头时的自动演示
 // 调试:网址加 ?debug=1,手势胶囊多一行实时识别数值(用来排查"某个手势识别不出来")
 const DEBUG_GESTURE = new URLSearchParams(location.search).has("debug");
 // 版本号:每次改动后手动更新(日期.序号),?debug=1 时显示在右上角,用来确认车机上跑的是不是最新部署
-const APP_VERSION = "2026-12-12.11";
+const APP_VERSION = "2026-12-12.12";
 // ?debug=1:左上角显示加载耗时日志(模型/WASM 下载、GPU/CPU 初始化、首帧推理),用来定位车机上哪一步慢
 if (DEBUG_GESTURE) {
   const box = document.createElement("pre");
@@ -126,6 +150,7 @@ let qScale = 1;
 let lowWin = 0;
 let highWin = 0;
 let lastQDownAt = 0;
+let sceneReadySent = false;
 let fpsAcc = 0;
 let fpsT = 0;
 let lastT = performance.now();
@@ -448,6 +473,10 @@ function frame(now) {
   }
 
   scene.render(dt);
+  if (!sceneReadySent) {
+    sceneReadySent = true;
+    window.dispatchEvent(new Event("scene-ready")); // 第一帧 3D 画面已出,开屏小树淡出
+  }
 
   fpsAcc++;
   fpsT += dt;

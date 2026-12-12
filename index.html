@@ -30,6 +30,8 @@
     user-select: none; -webkit-user-select: none;
   }
   #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #splash { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; transition: opacity .8s; }
+  #splash.gone { opacity: 0; }
   #ui { position: fixed; inset: 0; pointer-events: none; color: var(--text); }
 
   /* 通用玻璃面板 */
@@ -375,9 +377,51 @@
 </head>
 <body>
 <canvas id="scene"></canvas>
+<canvas id="splash"></canvas>
+<script>
+// 开屏小树:页面脚本(three.js 1.3MB 等)还在下载时就先画一棵 2D 闪烁的树,避免黑屏;
+// main.js 第一帧 3D 画面出来后派发 "scene-ready",这里淡出并停止
+(function () {
+  var c = document.getElementById("splash"), g = c.getContext("2d"), pts = [], t0 = performance.now(), stop = false;
+  var cols = ["#2fbf71", "#1f9d55", "#6ef3c5", "#ffd45e", "#ff6b6b", "#7fd6ff", "#ffffff"];
+  for (var i = 0; i < 2200; i++) {
+    var h = Math.pow(Math.random(), 0.8), r = (1 - h) * 0.34 * Math.sqrt(Math.random()), a = Math.random() * 6.283;
+    pts.push({ h: h, r: r, a: a, s: Math.random() * 2 + 1, c: Math.random() < 0.8 ? cols[i % 2] : cols[2 + (i % 5)], p: Math.random() * 6.283 });
+  }
+  function draw(now) {
+    if (stop) return;
+    var w = c.width = innerWidth * (devicePixelRatio > 1 ? 1.5 : 1), H = c.height = innerHeight * (devicePixelRatio > 1 ? 1.5 : 1), k = w / innerWidth;
+    var t = (now - t0) / 1000, cx = w / 2, base = H * 0.86, th = H * 0.68;
+    g.clearRect(0, 0, w, H);
+    for (var i = 0; i < pts.length; i++) {
+      var p = pts[i], ang = p.a + t * 0.5, x = cx + Math.cos(ang) * p.r * th, z = Math.sin(ang);
+      var y = base - p.h * th, tw = 0.55 + 0.45 * Math.sin(t * 3 + p.p);
+      g.globalAlpha = (0.5 + 0.4 * (z + 1) / 2) * tw;
+      g.fillStyle = p.c;
+      g.fillRect(x, y, p.s * k, p.s * k);
+    }
+    g.globalAlpha = 0.6 + 0.4 * Math.sin(t * 2);
+    g.fillStyle = "#ffd45e";
+    g.beginPath(); g.arc(cx, base - th - 6 * k, 6 * k, 0, 6.283); g.fill();
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+  // 页面脚本下载期间的提示(main.js 接管后会覆盖)
+  var hint = document.getElementById("loadhint");
+  var iv = setInterval(function () {
+    if (window.__appStarted) return clearInterval(iv);
+    var s = Math.round((performance.now() - t0) / 1000);
+    if (hint) hint.innerHTML = "<b>⏳ 正在加载页面 · 已用 " + s + "s</b><small>首次打开需下载约 2MB 页面脚本,国内网络可能较慢,请耐心等待;之后打开会走本地缓存。</small>";
+  }, 500);
+  addEventListener("scene-ready", function () {
+    c.classList.add("gone");
+    setTimeout(function () { stop = true; c.remove(); }, 900);
+  });
+})();
+</script>
 
 <div id="loadbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="加载进度"><i></i></div>
-<div id="loadhint" aria-live="polite"><b>⏳ 正在准备手势识别…</b></div>
+<div id="loadhint" aria-live="polite"><b>⏳ 正在加载页面…</b></div>
 <div id="ui">
   <button id="panel-toggle" aria-label="隐藏/显示按钮栏" aria-expanded="true" title="隐藏/显示按钮栏">✕</button>
   <div id="guide-wrap">
@@ -417,7 +461,7 @@
 
   <div id="controls">
     <div class="grp">
-      <button id="btn-camera" class="primary">📷 启动摄像头</button>
+      <button id="btn-camera" class="primary" disabled>📷 启动摄像头</button>
       <button id="btn-demo">🎬 演示模式</button>
     </div>
     <div class="grp seg" role="group" aria-label="模式切换">
@@ -489,5 +533,11 @@
 }
 </script>
 <script type="module" src="./src/main.js"></script>
+<script>
+// 离线缓存(Service Worker):页面脚本/three.js 等缓存在本地,之后刷新不再受 GitHub Pages 10 分钟 HTTP 缓存和国内网速影响
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("./sw.js").catch(function () {});
+}
+</script>
 </body>
 </html>

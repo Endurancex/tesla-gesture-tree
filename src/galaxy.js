@@ -427,7 +427,7 @@ export function createGalaxy() {
     },
     update(dt, visibility) {
       time += dt;
-      explosion += (explosionTarget - explosion) * Math.min(1, dt * 12);
+      explosion += (explosionTarget - explosion) * Math.min(1, dt * 20);
       root.visible = visibility > 0.03;
       if (!root.visible) return;
       if (dt > 0 && dt < 0.5 && !globalThis.__galaxyNoAdapt) {
