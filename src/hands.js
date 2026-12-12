@@ -239,6 +239,11 @@ export function initHands(onProgress) {
         };
         // GPU 在车机上初始化很慢(着色器编译):不再 8 秒就放弃,而是 8 秒没好就先用 CPU 顶上,
         // GPU 后台继续编译,好了再热切换(CPU 版随即关闭释放内存)。GPU 出错则一直用 CPU。
+        // 车机 GPU 实测会超时:默认直接走 CPU,省掉每次刷新白等的 8 秒;页面加 ?gpu=1 才尝试 GPU
+        if (!new URLSearchParams(location.search).has("gpu")) {
+          landmarker = await create("CPU");
+          return;
+        }
         const gpuP = create("GPU");
         gpuP.catch(() => {});
         const first = await Promise.race([
