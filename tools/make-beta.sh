@@ -5,7 +5,7 @@ set -euo pipefail
 BR=${1:-worker-inference}
 cd "$(git rev-parse --show-toplevel)"
 rm -rf beta && mkdir -p beta/src
-git show "$BR:index.html" | sed 's#"\./vendor/#"../vendor/#g' > beta/index.html
+git show "$BR:index.html" | sed -e 's#"\./vendor/#"../vendor/#g' -e 's#+ APP_REF + "/"#+ APP_REF + "/beta/"#' > beta/index.html
 for f in $(git ls-tree --name-only "$BR" src/); do
   git show "$BR:$f" | sed -e 's#"\.\./vendor/#"../../vendor/#g' -e 's#"\.\./models/#"../../models/#g' -e 's#"\.\./assets/#"../../assets/#g' > "beta/$f"
 done
