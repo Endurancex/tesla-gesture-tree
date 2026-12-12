@@ -45,7 +45,8 @@ export function downloadedFromNetwork() {
 let ready = false;
 let delegate = "?";
 let detectEma = 0; // 最近推理耗时的滑动平均(ms),?debug=1 面板显示
-let mode = "?"; // "worker" | "main"
+let mode = "?"; // "worker" | "main" | "legacy"
+let legacy = null;
 export function handsPerf() {
   return { delegate: `${delegate}${mode === "worker" ? "·Worker" : mode === "main" ? "·主线程" : ""}`, detectMs: detectEma, mode };
 }
@@ -174,6 +175,26 @@ export function initHands(onProgress) {
         /* 忽略 */
       }
       trace(`线程=${navigator.hardwareConcurrency} 内存=${navigator.deviceMemory ?? "?"}GB OffscreenCanvas=${typeof OffscreenCanvas !== "undefined"}`);
+      // 默认用老版 MediaPipe Hands(全部文件走 npmmirror);?engine=tasks 换回新版 tasks-vision
+      if (new URLSearchParams(location.search).get("engine") !== "tasks") {
+        mode = "legacy";
+        const { createLegacyHands } = await import("./legacyhands.js");
+        legacy = createLegacyHands({
+          trace,
+          prog: setProg,
+          step: setStep,
+          stage,
+          delegateChanged: (d) => {
+            delegate = d;
+            detectEma = 0;
+          },
+        });
+        legacy.setOnResult((marks, ts) => onResult(marks, performance.now() - ts, ts));
+        await legacy.init();
+        fetchedFromNetwork = legacy.downloaded();
+        ready = true;
+        return;
+      }
       const noWorker = typeof Worker === "undefined" || new URLSearchParams(location.search).has("noworker");
       if (!noWorker) {
         try {
@@ -197,6 +218,19 @@ export function initHands(onProgress) {
 // 投递一帧去推理;上一帧还没算完时返回 false(自然按推理速度限流)
 export function requestHands(video, ts) {
   if (!ready || busy) return false;
+  if (legacy) {
+    busy = true;
+    legacy.send(video, ts).then(
+      () => {
+        busy = false;
+      },
+      (e) => {
+        busy = false;
+        pending = { error: e, ts };
+      }
+    );
+    return true;
+  }
   if (worker) {
     busy = true;
     createImageBitmap(video).then(
