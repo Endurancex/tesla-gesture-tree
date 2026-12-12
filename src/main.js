@@ -5,7 +5,7 @@ import { createViewControl } from "./control.js";
 import { gestureFeatures, GESTURE_TUNING } from "./gesture.js";
 import { startCamera, cameraErrorMessage } from "./camera.js";
 import { cycleMode } from "./modes.js";
-import { initHands, handsReady, detectHands, loadTrace, downloadedFromNetwork, loadProgress, handsPerf } from "./hands.js";
+import { initHands, handsReady, requestHands, takeHandsResult, loadTrace, downloadedFromNetwork, loadProgress, handsPerf } from "./hands.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("scene");
@@ -76,7 +76,7 @@ let autoDemo = true; // 无摄像头时的自动演示
 // 调试:网址加 ?debug=1,手势胶囊多一行实时识别数值(用来排查"某个手势识别不出来")
 const DEBUG_GESTURE = new URLSearchParams(location.search).has("debug");
 // 版本号:每次改动后手动更新(日期.序号),?debug=1 时显示在右上角,用来确认车机上跑的是不是最新部署
-const APP_VERSION = "2026-12-12.8";
+const APP_VERSION = "2026-12-12.10";
 // ?debug=1:左上角显示加载耗时日志(模型/WASM 下载、GPU/CPU 初始化、首帧推理),用来定位车机上哪一步慢
 if (DEBUG_GESTURE) {
   const box = document.createElement("pre");
@@ -108,8 +108,12 @@ if (DEBUG_GESTURE) {
   draw();
 }
 if (DEBUG_GESTURE) $("gesture").style.whiteSpace = "pre-line";
-const DETECT_MIN_GAP_MS = 33; // 推理最小间隔(≈30Hz)
-const DETECT_MAX_GAP_MS = 70; // 推理最大间隔(≈14Hz):间隔再长,按帧数计的防抖会让手势明显滞后
+const DETECT_MIN_GAP_MS = 40; // 推理最小间隔(≈25Hz;手势防抖帧数按 20~25fps 调)
+const DETECT_MAX_GAP_MS = 70; // 主线程退路时的最大间隔(≈14Hz)
+// Worker 模式:推理不占渲染线程,只按最小间隔 + 「上一帧算完才投下一帧」限流;
+// 主线程退路:按推理耗时自适应拉长间隔,把一半帧时间留给渲染
+const detectGapMs = (hp) =>
+  hp.mode === "worker" ? DETECT_MIN_GAP_MS : Math.min(DETECT_MAX_GAP_MS, Math.max(DETECT_MIN_GAP_MS, hp.detectMs * 1.5));
 let lastDetectAt = 0;
 const FW_REPEAT_MS = 330; // 保持食指时烟花发射间隔(毫秒)
 let nextFwAt = 0;
@@ -262,8 +266,6 @@ async function enableCamera() {
   try {
     if (!handsReady()) {
       renderLoad();
-      // 先让圣诞树渲染出来再开始重活:模型/WASM 初始化会长时间占住主线程,否则开局画面看起来像卡死
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 600))));
       await initHands();
     }
     autoDemo = false;
@@ -290,17 +292,18 @@ function frame(now) {
 
   // ---- 手势识别:每个新视频帧都推理,连续 2 帧一致即触发;捏合需松开后才能再次触发 ----
   if (stream && handsReady() && !detectionFailed && video.readyState >= 2) {
-    // 推理限频:最高约 20 次/秒(与手势防抖按 20fps 调的帧数一致);单次推理偏慢(车机 CPU 等)时
-    // 自动拉长间隔,保证推理最多占一半帧时间,把另一半留给渲染
-    const hp = handsPerf();
-    const detectGap = Math.min(DETECT_MAX_GAP_MS, Math.max(DETECT_MIN_GAP_MS, hp.detectMs * 1.5));
-    if (video.currentTime !== lastVideoTime && now - lastDetectAt >= detectGap) {
+    // 投递新视频帧去推理(Worker 里异步算;上一帧没算完自动跳过)
+    if (video.currentTime !== lastVideoTime && now - lastDetectAt >= detectGapMs(handsPerf()) && requestHands(video, now)) {
       lastVideoTime = video.currentTime;
       lastDetectAt = now;
-      let marks;
-      try {
-        marks = detectHands(video);
-      } catch (e) {
+    }
+    // 有新结果才更新手势(时间戳用该帧的采集时刻)
+    const res = takeHandsResult();
+    if (res) {
+      const tsHand = res.ts;
+      const marks = res.marks;
+      if (res.error) {
+        const e = res.error;
         detectionFailed = true;
         autoDemo = true;
         gestureEl.textContent = "手势识别出错";
@@ -312,7 +315,7 @@ function frame(now) {
       // 只锁定第一只进入画面的手;后续第二只手被忽略
       const aspect = video.videoWidth / video.videoHeight || 4 / 3;
       // 分类(带迟滞)与多帧防抖都在 viewControl 内完成
-      const action = viewControl.update(marks, null, now, aspect, curMode);
+      const action = viewControl.update(marks, null, tsHand, aspect, curMode);
 
       if (curMode === "fly") {
         if (typeof action.flySpeed === "number") gestureSpeed = action.flySpeed;
@@ -374,8 +377,13 @@ function frame(now) {
     }
   }
 
-  // ---- 无摄像头时的自动演示:定时切换形态 ----
+  // ---- 自动演示(没摄像头、或模型还在加载时):树/银河缓慢转动,圣诞树随机放烟花,定时切换形态 ----
   if (autoDemo) {
+    if (curMode !== "fly") scene.rotateBy(dt * 0.12, Math.sin(demoClock * 0.3) * dt * 0.03);
+    if (curMode === "tree" && Math.random() < dt / 2.5) {
+      scene.launchFirework(); // 平均每 2.5 秒一发
+      audio.firework();
+    }
     demoTimer += dt;
     if (demoTimer > 7) {
       demoTimer = 0;
@@ -384,9 +392,9 @@ function frame(now) {
     }
   }
 
+  demoClock += dt;
   // ---- 穿梭速度:手势 > 演示自动变速 ----
   if (curMode === "fly") {
-    demoClock += dt;
     let v = gestureSpeed;
     if (autoDemo && !stream) {
       const w = Math.sin(demoClock / 4);
@@ -405,7 +413,7 @@ function frame(now) {
     fpsEl.textContent = `${Math.round(fpsAcc / fpsT)} FPS`;
     if (DEBUG_GESTURE) {
       const hp = handsPerf();
-      perfEl.textContent = `FPS ${Math.round(fpsAcc / fpsT)} · 推理 ${hp.detectMs ? hp.detectMs.toFixed(1) : "-"}ms(${hp.delegate}) 间隔≥${Math.min(DETECT_MAX_GAP_MS, Math.max(DETECT_MIN_GAP_MS, hp.detectMs * 1.5)).toFixed(0)}ms · 像素比 ${(Math.min(window.devicePixelRatio || 1, 1.5) * qScale).toFixed(2)} · 画布 ${innerWidth}×${innerHeight}`;
+      perfEl.textContent = `FPS ${Math.round(fpsAcc / fpsT)} · 推理 ${hp.detectMs ? hp.detectMs.toFixed(1) : "-"}ms(${hp.delegate}) 间隔≥${detectGapMs(hp).toFixed(0)}ms · 像素比 ${(Math.min(window.devicePixelRatio || 1, 1.5) * qScale).toFixed(2)} · 画布 ${innerWidth}×${innerHeight}`;
     }
     const fpsNow = fpsAcc / fpsT;
     lowWin = fpsNow < 40 ? lowWin + 1 : 0;
