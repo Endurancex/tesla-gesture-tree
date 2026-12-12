@@ -255,6 +255,8 @@ async function enableCamera() {
   try {
     if (!handsReady()) {
       renderLoad();
+      // 先让圣诞树渲染出来再开始重活:模型/WASM 初始化会长时间占住主线程,否则开局画面看起来像卡死
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 600))));
       await initHands();
     }
     autoDemo = false;
