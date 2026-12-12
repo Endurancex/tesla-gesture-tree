@@ -376,12 +376,44 @@
 <body>
 <canvas id="scene"></canvas>
 <script>
-// 页面脚本(main.js / three.js)下载期间的提示,main.js 接管后停止
+// 页面脚本(main.js / three.js)下载期间的提示 + 诊断:列出还没下载完的关键文件,方便判断卡在哪
 (function () {
-  var t0 = performance.now(), hint = document.getElementById("loadhint");
+  var t0 = performance.now(), errs = [];
+  // 启动阶段的脚本报错直接显示出来(否则只会卡在「正在加载页面」看不出原因)
+  addEventListener("error", function (e) {
+    var t = e.target;
+    if (t && t !== window && (t.src || t.href)) errs.push("文件加载失败: " + (t.src || t.href).split("/").pop());
+    else errs.push((e.message || "脚本错误") + (e.filename ? " @" + e.filename.split("/").pop() + ":" + e.lineno : ""));
+  }, true);
+  addEventListener("unhandledrejection", function (e) {
+    errs.push("未处理异常: " + ((e.reason && (e.reason.message || e.reason)) || "?"));
+  });
+  var FILES = ["three", "main.js", "tree.js", "galaxy.js", "blackhole.js", "flythrough.js", "fireworkfx.js", "audio.js", "carols.js", "samples.js", "control.js", "gesture.js", "camera.js", "modes.js", "hands.js"];
+  function done() {
+    var got = {};
+    performance.getEntriesByType("resource").forEach(function (e) {
+      var n = e.name.split("?")[0].split("/").pop();
+      if (/three\.module/.test(n)) got.three = e;
+      else got[n] = e;
+    });
+    return got;
+  }
   var iv = setInterval(function () {
-    if (window.__appStarted) return clearInterval(iv);
-    if (hint) hint.innerHTML = "<b>⏳ 正在加载页面 · 已用 " + Math.round((performance.now() - t0) / 1000) + "s</b>";
+    var hint = document.getElementById("loadhint");
+    if (window.__sceneOk) return clearInterval(iv);
+    if (window.__appStarted && !errs.length) return;
+    var s = Math.round((performance.now() - t0) / 1000), got = done();
+    var wait = FILES.filter(function (f) { return !got[f]; });
+    var src = { cn: "npmmirror", sf: "staticfile", local: "本站" }[window.__threeSrc] || "?";
+    var html = "<b>⏳ 正在加载页面 · 已用 " + s + "s</b>";
+    if (s >= 3) {
+      html += "<small>页面文件 " + (FILES.length - wait.length) + "/" + FILES.length + " 已下载 · three.js 来源 " + src + "</small>";
+      if (wait.length) html += "<small>还在等:" + wait.join("、") + "</small>";
+      else html += "<small>文件已到齐,正在启动…</small>";
+    }
+    if (errs.length) html = "<b>⚠️ 页面启动出错</b><small>" + errs.slice(-3).join("<br>") + "</small><small>请截图发给开发者;可尝试刷新</small>";
+    else if (s >= 20) html += "<small>GitHub Pages 在国内可能很慢或不通,可稍后刷新重试</small>";
+    if (hint) hint.innerHTML = html;
   }, 500);
 })();
 </script>
@@ -524,8 +556,14 @@
 </script>
 <script>
 // 离线缓存(Service Worker):页面脚本/three.js 等缓存在本地,之后刷新不再受 GitHub Pages 10 分钟 HTTP 缓存和国内网速影响
+// ?nosw:注销离线缓存并清空(排查缓存导致的旧版本/加载异常用)
 if ("serviceWorker" in navigator && window.isSecureContext) {
-  navigator.serviceWorker.register("./sw.js").catch(function () {});
+  if (/[?&]nosw\b/.test(location.search)) {
+    navigator.serviceWorker.getRegistrations().then(function (rs) { rs.forEach(function (r) { r.unregister(); }); });
+    if (window.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { if (k.indexOf("app-shell-") === 0) caches.delete(k); }); });
+  } else {
+    navigator.serviceWorker.register("./sw.js").catch(function () {});
+  }
 }
 </script>
 </body>
